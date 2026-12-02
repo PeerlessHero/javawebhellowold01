@@ -3,6 +3,7 @@
 #
 # 服务器目录：
 #   /opt/apps/deploy-pkg/Dockerfile
+#   /opt/apps/deploy-pkg/deploy.env
 #   /opt/apps/deploy-pkg/target/app.jar
 #
 # Dockerfile 里复制 jar 的那一行应是：
@@ -10,48 +11,83 @@
 # 或：
 #   COPY target/app.jar /app/app.jar
 #
-# 第一次使用前，修改下面的数据库连接。之后每次上线执行：
+# 数据库连接写在 deploy.env。之后每次上线执行：
 #   bash deploy.sh
 #   bash deploy.sh 1.0.1
 set -euo pipefail
 
-# ===== 上线前按内网环境修改 =====
 SPRING_PROFILES_ACTIVE="${SPRING_PROFILES_ACTIVE:-prod}"
 JAVA_OPTS="${JAVA_OPTS:--Xms512m -Xmx1024m -XX:+UseG1GC}"
 HOST_PORT="${HOST_PORT:-8080}"
 CONTAINER_PORT="${CONTAINER_PORT:-8080}"
 LOG_DIR="${LOG_DIR:-/opt/logs/my-app}"
-SPRING_DATASOURCE_URL="${SPRING_DATASOURCE_URL:-jdbc:sqlserver://内网数据库IP:1433;databaseName=你的库名;encrypt=false}"
-SPRING_DATASOURCE_USERNAME="${SPRING_DATASOURCE_USERNAME:-你的用户名}"
-SPRING_DATASOURCE_PASSWORD="${SPRING_DATASOURCE_PASSWORD:-你的密码}"
-# =================================
 
 DEPLOY_DIR="${DEPLOY_DIR:-/opt/apps/deploy-pkg}"
+CONFIG_FILE=""
 IMAGE_NAME="my-springboot-app"
 CONTAINER_NAME="my-springboot-app"
 PREV_NAME="${CONTAINER_NAME}-prev"
 VERSION="${1:-1.0.0}"
 ENV_FILE=""
+BUILD_DIR=""
 HAS_OLD=0
 OLD_IMAGE_ID=""
+SPRING_DATASOURCE_URL=""
+SPRING_DATASOURCE_USERNAME=""
+SPRING_DATASOURCE_PASSWORD=""
+
+config_value() {
+  local key="$1"
+  local file="$2"
+  local line val
+  line="$(grep -E "^[[:space:]]*${key}=" "$file" | tail -n 1 | tr -d '\r' || true)"
+  if [[ -z "$line" ]]; then
+    echo "配置文件缺少 ${key}：${file}" >&2
+    return 1
+  fi
+  val="${line#*=}"
+  val="${val#"${val%%[![:space:]]*}"}"
+  val="${val%"${val##*[![:space:]]}"}"
+  if [[ ${#val} -ge 2 ]]; then
+    local quote="${val:0:1}"
+    if [[ ( "$quote" == '"' || "$quote" == "'" ) && "${val: -1}" == "$quote" ]]; then
+      val="${val:1:${#val}-2}"
+    fi
+  fi
+  if [[ -z "$val" ]]; then
+    echo "配置文件中 ${key} 是空的：${file}" >&2
+    return 1
+  fi
+  printf '%s' "$val"
+}
 
 if [[ ! "$VERSION" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
   echo "版本号不能作为镜像标签：${VERSION}"
   exit 1
 fi
 
-case "${SPRING_DATASOURCE_URL}${SPRING_DATASOURCE_USERNAME}${SPRING_DATASOURCE_PASSWORD}" in
-  *内网数据库IP*|*你的库名*|*你的用户名*|*你的密码*)
-    echo "请先修改脚本顶部的数据库地址、库名、用户名和密码。"
-    exit 1
-    ;;
-esac
-
 if [[ ! -d "$DEPLOY_DIR" ]]; then
   echo "部署目录不存在：${DEPLOY_DIR}"
   exit 1
 fi
 cd "$DEPLOY_DIR"
+CONFIG_FILE="${DEPLOY_DIR}/deploy.env"
+
+if [[ ! -f "$CONFIG_FILE" ]]; then
+  echo "缺少配置文件：${CONFIG_FILE}"
+  exit 1
+fi
+
+SPRING_DATASOURCE_URL="$(config_value SPRING_DATASOURCE_URL "$CONFIG_FILE")" || exit 1
+SPRING_DATASOURCE_USERNAME="$(config_value SPRING_DATASOURCE_USERNAME "$CONFIG_FILE")" || exit 1
+SPRING_DATASOURCE_PASSWORD="$(config_value SPRING_DATASOURCE_PASSWORD "$CONFIG_FILE")" || exit 1
+
+case "${SPRING_DATASOURCE_URL}${SPRING_DATASOURCE_USERNAME}${SPRING_DATASOURCE_PASSWORD}" in
+  *内网数据库IP*|*你的库名*|*你的用户名*|*你的密码*)
+    echo "请先修改 ${CONFIG_FILE} 里的数据库地址、库名、用户名和密码。"
+    exit 1
+    ;;
+esac
 
 if [[ ! -s target/app.jar ]]; then
   echo "缺少文件或文件为空：${DEPLOY_DIR}/target/app.jar"
@@ -72,9 +108,12 @@ if ! grep -Eq '^[[:space:]]*COPY[[:space:]]+(\./)?(target/)?app\.jar[[:space:]]+
   exit 1
 fi
 
-remove_env_file() {
+remove_temp() {
   if [[ -n "$ENV_FILE" ]]; then
     rm -f "$ENV_FILE"
+  fi
+  if [[ -n "$BUILD_DIR" ]]; then
+    rm -rf "$BUILD_DIR"
   fi
 }
 
@@ -102,11 +141,15 @@ on_error() {
   exit 1
 }
 
-echo "复制 target/app.jar -> ${DEPLOY_DIR}/app.jar"
-cp -f target/app.jar app.jar
+BUILD_DIR="$(mktemp -d)"
+trap remove_temp EXIT
+cp Dockerfile "$BUILD_DIR/Dockerfile"
+mkdir -p "$BUILD_DIR/target"
+cp -f target/app.jar "$BUILD_DIR/app.jar"
+cp -f target/app.jar "$BUILD_DIR/target/app.jar"
 
 echo "构建镜像 ${IMAGE_NAME}:${VERSION}"
-docker build -t "${IMAGE_NAME}:${VERSION}" -t "${IMAGE_NAME}:latest" .
+docker build -t "${IMAGE_NAME}:${VERSION}" -t "${IMAGE_NAME}:latest" "$BUILD_DIR"
 
 mkdir -p "$LOG_DIR"
 
@@ -119,14 +162,13 @@ fi
 
 ENV_FILE="$(mktemp)"
 chmod 600 "$ENV_FILE"
-trap remove_env_file EXIT
-cat >"$ENV_FILE" <<EOF
-SPRING_PROFILES_ACTIVE=${SPRING_PROFILES_ACTIVE}
-JAVA_OPTS=${JAVA_OPTS}
-SPRING_DATASOURCE_URL=${SPRING_DATASOURCE_URL}
-SPRING_DATASOURCE_USERNAME=${SPRING_DATASOURCE_USERNAME}
-SPRING_DATASOURCE_PASSWORD=${SPRING_DATASOURCE_PASSWORD}
-EOF
+{
+  printf '%s=%s\n' "SPRING_PROFILES_ACTIVE" "$SPRING_PROFILES_ACTIVE"
+  printf '%s=%s\n' "JAVA_OPTS" "$JAVA_OPTS"
+  printf '%s=%s\n' "SPRING_DATASOURCE_URL" "$SPRING_DATASOURCE_URL"
+  printf '%s=%s\n' "SPRING_DATASOURCE_USERNAME" "$SPRING_DATASOURCE_USERNAME"
+  printf '%s=%s\n' "SPRING_DATASOURCE_PASSWORD" "$SPRING_DATASOURCE_PASSWORD"
+} >"$ENV_FILE"
 
 trap on_error ERR
 
