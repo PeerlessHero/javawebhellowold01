@@ -10,11 +10,14 @@
 #   COPY app.jar /app/app.jar
 # 或：
 #   COPY target/app.jar /app/app.jar
+# 指定了其他 jar 时，也可以写：
+#   COPY target/app02.jar /app/app.jar
 #
 # 数据库连接写在 deploy.env，可配置多个库。文件里的每一项都会传入容器。
 # 之后每次上线执行：
 #   bash deploy.sh
 #   bash deploy.sh 1.0.1
+#   bash deploy.sh 1.0.2 target/app02.jar
 set -euo pipefail
 
 SPRING_PROFILES_ACTIVE="${SPRING_PROFILES_ACTIVE:-prod}"
@@ -29,6 +32,7 @@ IMAGE_NAME="my-springboot-app"
 CONTAINER_NAME="my-springboot-app"
 PREV_NAME="${CONTAINER_NAME}-prev"
 VERSION="${1:-1.0.0}"
+JAR_REL="${2:-target/app.jar}"
 ENV_FILE=""
 BUILD_DIR=""
 HAS_OLD=0
@@ -71,6 +75,29 @@ config_value() {
   printf '%s' "$val"
 }
 
+normalize_jar_rel() {
+  local raw="$1"
+  local part
+  local -a parts=()
+  raw="${raw#./}"
+  if [[ -z "$raw" || "$raw" == /* || "$raw" == *\\* ]]; then
+    echo "jar 路径必须是部署目录内的相对路径：${1}" >&2
+    return 1
+  fi
+  IFS=/ read -r -a parts <<< "$raw"
+  for part in "${parts[@]}"; do
+    if [[ -z "$part" || "$part" == "." || "$part" == ".." ]]; then
+      echo "jar 路径必须是部署目录内的相对路径：${1}" >&2
+      return 1
+    fi
+  done
+  if [[ "$raw" != *.jar ]]; then
+    echo "jar 路径需要以 .jar 结尾：${1}" >&2
+    return 1
+  fi
+  printf '%s' "$raw"
+}
+
 load_config() {
   local file="$1"
   local line key
@@ -106,6 +133,7 @@ if [[ ! "$VERSION" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
   echo "版本号不能作为镜像标签：${VERSION}"
   exit 1
 fi
+JAR_REL="$(normalize_jar_rel "$JAR_REL")" || exit 1
 
 if [[ ! -d "$DEPLOY_DIR" ]]; then
   echo "部署目录不存在：${DEPLOY_DIR}"
@@ -141,8 +169,8 @@ if [[ "$placeholder_hit" -ne 0 ]]; then
   exit 1
 fi
 
-if [[ ! -s target/app.jar ]]; then
-  echo "缺少文件或文件为空：${DEPLOY_DIR}/target/app.jar"
+if [[ ! -s "$JAR_REL" ]]; then
+  echo "缺少文件或文件为空：${DEPLOY_DIR}/${JAR_REL}"
   exit 1
 fi
 if [[ ! -f Dockerfile ]]; then
@@ -155,8 +183,13 @@ if grep -Eq '^[[:space:]]*COPY[[:space:]]+\./?([[:space:]]|$)' <<<"$dockerfile_t
   echo "Dockerfile 使用了 COPY . ，会把同目录下的其他文件打进镜像。请改成 COPY app.jar /app/app.jar"
   exit 1
 fi
-if ! grep -Eq '^[[:space:]]*COPY[[:space:]]+(\./)?(target/)?app\.jar[[:space:]]+' <<<"$dockerfile_text"; then
+copy_names='app\.jar|target/app\.jar'
+if [[ "$JAR_REL" != "app.jar" && "$JAR_REL" != "target/app.jar" ]]; then
+  copy_names="${copy_names}|$(printf '%s' "$JAR_REL" | sed 's/[].[^$*+?{}|()\\]/\\&/g')"
+fi
+if ! grep -Eq "^[[:space:]]*COPY[[:space:]]+(\./)?(${copy_names})[[:space:]]+" <<<"$dockerfile_text"; then
   echo "Dockerfile 需要包含这一行：COPY app.jar /app/app.jar"
+  echo "或：COPY ${JAR_REL} /app/app.jar"
   exit 1
 fi
 
@@ -193,12 +226,19 @@ on_error() {
   exit 1
 }
 
+echo "使用 jar：${DEPLOY_DIR}/${JAR_REL}"
 BUILD_DIR="$(mktemp -d)"
 trap remove_temp EXIT
 cp Dockerfile "$BUILD_DIR/Dockerfile"
-mkdir -p "$BUILD_DIR/target"
-cp -f target/app.jar "$BUILD_DIR/app.jar"
-cp -f target/app.jar "$BUILD_DIR/target/app.jar"
+mkdir -p "$BUILD_DIR/$(dirname "$JAR_REL")"
+cp -f "$JAR_REL" "$BUILD_DIR/app.jar"
+if [[ "$JAR_REL" != "app.jar" ]]; then
+  cp -f "$JAR_REL" "$BUILD_DIR/$JAR_REL"
+fi
+if [[ "$JAR_REL" != "target/app.jar" ]]; then
+  mkdir -p "$BUILD_DIR/target"
+  cp -f "$JAR_REL" "$BUILD_DIR/target/app.jar"
+fi
 
 echo "构建镜像 ${IMAGE_NAME}:${VERSION}"
 docker build -t "${IMAGE_NAME}:${VERSION}" -t "${IMAGE_NAME}:latest" "$BUILD_DIR"
