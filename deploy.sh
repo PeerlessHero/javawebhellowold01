@@ -7,11 +7,7 @@
 #   /opt/apps/deploy-pkg/target/app.jar
 #
 # Dockerfile 里复制 jar 的那一行应是：
-#   COPY app.jar /app/app.jar
-# 或：
 #   COPY target/app.jar /app/app.jar
-# 指定了其他 jar 时，也可以写：
-#   COPY target/app02.jar /app/app.jar
 #
 # 数据库连接写在 deploy.env，可配置多个库。文件里的每一项都会传入容器。
 # 之后每次上线执行：
@@ -180,7 +176,7 @@ fi
 
 dockerfile_text="$(tr -d '\r' < Dockerfile)"
 if grep -Eq '^[[:space:]]*COPY[[:space:]]+\./?([[:space:]]|$)' <<<"$dockerfile_text"; then
-  echo "Dockerfile 使用了 COPY . ，会把同目录下的其他文件打进镜像。请改成 COPY app.jar /app/app.jar"
+  echo "Dockerfile 使用了 COPY . ，会把同目录下的其他文件打进镜像。请改成 COPY target/app.jar /app/app.jar"
   exit 1
 fi
 copy_names='app\.jar|target/app\.jar'
@@ -188,8 +184,10 @@ if [[ "$JAR_REL" != "app.jar" && "$JAR_REL" != "target/app.jar" ]]; then
   copy_names="${copy_names}|$(printf '%s' "$JAR_REL" | sed 's/[].[^$*+?{}|()\\]/\\&/g')"
 fi
 if ! grep -Eq "^[[:space:]]*COPY[[:space:]]+(\./)?(${copy_names})[[:space:]]+" <<<"$dockerfile_text"; then
-  echo "Dockerfile 需要包含这一行：COPY app.jar /app/app.jar"
-  echo "或：COPY ${JAR_REL} /app/app.jar"
+  echo "Dockerfile 需要包含这一行：COPY target/app.jar /app/app.jar"
+  if [[ "$JAR_REL" != "target/app.jar" ]]; then
+    echo "或：COPY ${JAR_REL} /app/app.jar"
+  fi
   exit 1
 fi
 
