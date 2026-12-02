@@ -11,7 +11,8 @@
 # 或：
 #   COPY target/app.jar /app/app.jar
 #
-# 数据库连接写在 deploy.env。之后每次上线执行：
+# 数据库连接写在 deploy.env，可配置多个库。文件里的每一项都会传入容器。
+# 之后每次上线执行：
 #   bash deploy.sh
 #   bash deploy.sh 1.0.1
 set -euo pipefail
@@ -32,9 +33,18 @@ ENV_FILE=""
 BUILD_DIR=""
 HAS_OLD=0
 OLD_IMAGE_ID=""
-SPRING_DATASOURCE_URL=""
-SPRING_DATASOURCE_USERNAME=""
-SPRING_DATASOURCE_PASSWORD=""
+declare -A CONFIG_VALUES=()
+REQUIRED_KEYS=(
+  SPRING_DATASOURCE_URL
+  SPRING_DATASOURCE_USERNAME
+  SPRING_DATASOURCE_PASSWORD
+  SPRING_DATASOURCE_MYSQL_URL
+  SPRING_DATASOURCE_MYSQL_USERNAME
+  SPRING_DATASOURCE_MYSQL_PASSWORD
+  SPRING_DATASOURCE_DORIS_URL
+  SPRING_DATASOURCE_DORIS_USERNAME
+  SPRING_DATASOURCE_DORIS_PASSWORD
+)
 
 config_value() {
   local key="$1"
@@ -61,6 +71,37 @@ config_value() {
   printf '%s' "$val"
 }
 
+load_config() {
+  local file="$1"
+  local line key
+  local -a keys=()
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    if [[ "$line" =~ ^[[:space:]]*$ || "$line" =~ ^[[:space:]]*# ]]; then
+      continue
+    fi
+    if [[ ! "$line" =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)= ]]; then
+      echo "配置文件有无法识别的行：${line}" >&2
+      return 1
+    fi
+    keys+=("${BASH_REMATCH[1]}")
+  done <"$file"
+
+  if [[ "${#keys[@]}" -eq 0 ]]; then
+    echo "配置文件没有可用的配置项：${file}" >&2
+    return 1
+  fi
+
+  local seen=" "
+  for key in "${keys[@]}"; do
+    if [[ "$seen" == *" $key "* ]]; then
+      continue
+    fi
+    seen+="$key "
+    CONFIG_VALUES["$key"]="$(config_value "$key" "$file")" || return 1
+  done
+}
+
 if [[ ! "$VERSION" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
   echo "版本号不能作为镜像标签：${VERSION}"
   exit 1
@@ -78,16 +119,27 @@ if [[ ! -f "$CONFIG_FILE" ]]; then
   exit 1
 fi
 
-SPRING_DATASOURCE_URL="$(config_value SPRING_DATASOURCE_URL "$CONFIG_FILE")" || exit 1
-SPRING_DATASOURCE_USERNAME="$(config_value SPRING_DATASOURCE_USERNAME "$CONFIG_FILE")" || exit 1
-SPRING_DATASOURCE_PASSWORD="$(config_value SPRING_DATASOURCE_PASSWORD "$CONFIG_FILE")" || exit 1
+load_config "$CONFIG_FILE" || exit 1
 
-case "${SPRING_DATASOURCE_URL}${SPRING_DATASOURCE_USERNAME}${SPRING_DATASOURCE_PASSWORD}" in
-  *内网数据库IP*|*你的库名*|*你的用户名*|*你的密码*)
-    echo "请先修改 ${CONFIG_FILE} 里的数据库地址、库名、用户名和密码。"
+for key in "${REQUIRED_KEYS[@]}"; do
+  if [[ -z "${CONFIG_VALUES[$key]+x}" ]]; then
+    echo "配置文件缺少 ${key}：${CONFIG_FILE}"
     exit 1
-    ;;
-esac
+  fi
+done
+
+placeholder_hit=0
+for key in "${!CONFIG_VALUES[@]}"; do
+  case "${CONFIG_VALUES[$key]}" in
+    *内网数据库IP*|*内网MySQL地址*|*内网Doris地址*|*你的库名*|*你的用户名*|*你的密码*)
+      echo "请先修改 ${CONFIG_FILE} 里的 ${key}。"
+      placeholder_hit=1
+      ;;
+  esac
+done
+if [[ "$placeholder_hit" -ne 0 ]]; then
+  exit 1
+fi
 
 if [[ ! -s target/app.jar ]]; then
   echo "缺少文件或文件为空：${DEPLOY_DIR}/target/app.jar"
@@ -163,11 +215,15 @@ fi
 ENV_FILE="$(mktemp)"
 chmod 600 "$ENV_FILE"
 {
-  printf '%s=%s\n' "SPRING_PROFILES_ACTIVE" "$SPRING_PROFILES_ACTIVE"
-  printf '%s=%s\n' "JAVA_OPTS" "$JAVA_OPTS"
-  printf '%s=%s\n' "SPRING_DATASOURCE_URL" "$SPRING_DATASOURCE_URL"
-  printf '%s=%s\n' "SPRING_DATASOURCE_USERNAME" "$SPRING_DATASOURCE_USERNAME"
-  printf '%s=%s\n' "SPRING_DATASOURCE_PASSWORD" "$SPRING_DATASOURCE_PASSWORD"
+  if [[ -z "${CONFIG_VALUES[SPRING_PROFILES_ACTIVE]+x}" ]]; then
+    printf '%s=%s\n' "SPRING_PROFILES_ACTIVE" "$SPRING_PROFILES_ACTIVE"
+  fi
+  if [[ -z "${CONFIG_VALUES[JAVA_OPTS]+x}" ]]; then
+    printf '%s=%s\n' "JAVA_OPTS" "$JAVA_OPTS"
+  fi
+  for key in "${!CONFIG_VALUES[@]}"; do
+    printf '%s=%s\n' "$key" "${CONFIG_VALUES[$key]}"
+  done
 } >"$ENV_FILE"
 
 trap on_error ERR
