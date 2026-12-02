@@ -1,0 +1,189 @@
+#!/usr/bin/env bash
+# Spring Boot 生产上线脚本。
+#
+# 服务器目录：
+#   /opt/apps/deploy-pkg/Dockerfile
+#   /opt/apps/deploy-pkg/target/app.jar
+#
+# Dockerfile 里复制 jar 的那一行应是：
+#   COPY app.jar /app/app.jar
+# 或：
+#   COPY target/app.jar /app/app.jar
+#
+# 第一次使用前，修改下面的数据库连接。之后每次上线执行：
+#   bash deploy.sh
+#   bash deploy.sh 1.0.1
+set -euo pipefail
+
+# ===== 上线前按内网环境修改 =====
+SPRING_PROFILES_ACTIVE="${SPRING_PROFILES_ACTIVE:-prod}"
+JAVA_OPTS="${JAVA_OPTS:--Xms512m -Xmx1024m -XX:+UseG1GC}"
+HOST_PORT="${HOST_PORT:-8080}"
+CONTAINER_PORT="${CONTAINER_PORT:-8080}"
+LOG_DIR="${LOG_DIR:-/opt/logs/my-app}"
+SPRING_DATASOURCE_URL="${SPRING_DATASOURCE_URL:-jdbc:sqlserver://内网数据库IP:1433;databaseName=你的库名;encrypt=false}"
+SPRING_DATASOURCE_USERNAME="${SPRING_DATASOURCE_USERNAME:-你的用户名}"
+SPRING_DATASOURCE_PASSWORD="${SPRING_DATASOURCE_PASSWORD:-你的密码}"
+# =================================
+
+DEPLOY_DIR="${DEPLOY_DIR:-/opt/apps/deploy-pkg}"
+IMAGE_NAME="my-springboot-app"
+CONTAINER_NAME="my-springboot-app"
+PREV_NAME="${CONTAINER_NAME}-prev"
+VERSION="${1:-1.0.0}"
+ENV_FILE=""
+HAS_OLD=0
+OLD_IMAGE_ID=""
+
+if [[ ! "$VERSION" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+  echo "版本号不能作为镜像标签：${VERSION}"
+  exit 1
+fi
+
+case "${SPRING_DATASOURCE_URL}${SPRING_DATASOURCE_USERNAME}${SPRING_DATASOURCE_PASSWORD}" in
+  *内网数据库IP*|*你的库名*|*你的用户名*|*你的密码*)
+    echo "请先修改脚本顶部的数据库地址、库名、用户名和密码。"
+    exit 1
+    ;;
+esac
+
+if [[ ! -d "$DEPLOY_DIR" ]]; then
+  echo "部署目录不存在：${DEPLOY_DIR}"
+  exit 1
+fi
+cd "$DEPLOY_DIR"
+
+if [[ ! -s target/app.jar ]]; then
+  echo "缺少文件或文件为空：${DEPLOY_DIR}/target/app.jar"
+  exit 1
+fi
+if [[ ! -f Dockerfile ]]; then
+  echo "缺少文件：${DEPLOY_DIR}/Dockerfile"
+  exit 1
+fi
+
+dockerfile_text="$(tr -d '\r' < Dockerfile)"
+if grep -Eq '^[[:space:]]*COPY[[:space:]]+\./?([[:space:]]|$)' <<<"$dockerfile_text"; then
+  echo "Dockerfile 使用了 COPY . ，会把同目录下的其他文件打进镜像。请改成 COPY app.jar /app/app.jar"
+  exit 1
+fi
+if ! grep -Eq '^[[:space:]]*COPY[[:space:]]+(\./)?(target/)?app\.jar[[:space:]]+' <<<"$dockerfile_text"; then
+  echo "Dockerfile 需要包含这一行：COPY app.jar /app/app.jar"
+  exit 1
+fi
+
+remove_env_file() {
+  if [[ -n "$ENV_FILE" ]]; then
+    rm -f "$ENV_FILE"
+  fi
+}
+
+restore_old() {
+  trap - ERR
+  if [[ "$HAS_OLD" -ne 1 ]]; then
+    return 0
+  fi
+  echo "新容器没有启动成功，正在恢复旧容器..."
+  docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
+  if docker ps -a --format '{{.Names}}' | grep -qx "$PREV_NAME"; then
+    docker rename "$PREV_NAME" "$CONTAINER_NAME"
+    docker start "$CONTAINER_NAME"
+    if [[ -n "$OLD_IMAGE_ID" ]]; then
+      docker tag "$OLD_IMAGE_ID" "${IMAGE_NAME}:latest"
+    fi
+    echo "已恢复旧容器 ${CONTAINER_NAME}，当前服务仍是上一版。"
+  fi
+}
+
+on_error() {
+  trap - ERR
+  echo "执行失败（第 ${BASH_LINENO[0]} 行）。"
+  restore_old
+  exit 1
+}
+
+echo "复制 target/app.jar -> ${DEPLOY_DIR}/app.jar"
+cp -f target/app.jar app.jar
+
+echo "构建镜像 ${IMAGE_NAME}:${VERSION}"
+docker build -t "${IMAGE_NAME}:${VERSION}" -t "${IMAGE_NAME}:latest" .
+
+mkdir -p "$LOG_DIR"
+
+if docker ps -a --format '{{.Names}}' | grep -qx "$PREV_NAME"; then
+  echo "发现上次留下的容器 ${PREV_NAME}，脚本已停止，避免误删旧版本。"
+  echo "还要旧版本时执行：docker rename ${PREV_NAME} ${CONTAINER_NAME} && docker start ${CONTAINER_NAME}"
+  echo "确认不要旧版本时执行：docker rm -f ${PREV_NAME} ，然后重新运行本脚本。"
+  exit 1
+fi
+
+ENV_FILE="$(mktemp)"
+chmod 600 "$ENV_FILE"
+trap remove_env_file EXIT
+cat >"$ENV_FILE" <<EOF
+SPRING_PROFILES_ACTIVE=${SPRING_PROFILES_ACTIVE}
+JAVA_OPTS=${JAVA_OPTS}
+SPRING_DATASOURCE_URL=${SPRING_DATASOURCE_URL}
+SPRING_DATASOURCE_USERNAME=${SPRING_DATASOURCE_USERNAME}
+SPRING_DATASOURCE_PASSWORD=${SPRING_DATASOURCE_PASSWORD}
+EOF
+
+trap on_error ERR
+
+if docker ps -a --format '{{.Names}}' | grep -qx "$CONTAINER_NAME"; then
+  OLD_IMAGE_ID="$(docker inspect -f '{{.Image}}' "$CONTAINER_NAME")"
+  echo "停止旧容器 ${CONTAINER_NAME}"
+  docker rename "$CONTAINER_NAME" "$PREV_NAME"
+  HAS_OLD=1
+  docker stop -t 30 "$PREV_NAME"
+fi
+
+echo "启动新容器 ${CONTAINER_NAME}"
+docker run -d \
+  --name "$CONTAINER_NAME" \
+  --restart unless-stopped \
+  -p "${HOST_PORT}:${CONTAINER_PORT}" \
+  -v "${LOG_DIR}:/app/logs" \
+  --env-file "$ENV_FILE" \
+  "${IMAGE_NAME}:${VERSION}"
+
+started=0
+for ((i = 1; i <= 45; i++)); do
+  running="$(docker inspect -f '{{.State.Running}}' "$CONTAINER_NAME")"
+  if [[ "$running" != "true" ]]; then
+    echo "新容器已退出，最近日志："
+    docker logs --tail 80 "$CONTAINER_NAME" || true
+    restore_old
+    exit 1
+  fi
+  if docker logs "$CONTAINER_NAME" 2>&1 | grep -Eq "Started |Tomcat started on port|Netty started on port"; then
+    started=1
+    break
+  fi
+  if command -v curl >/dev/null 2>&1; then
+    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:${HOST_PORT}/" || true)"
+    if [[ -n "$code" && "$code" != "000" ]]; then
+      started=1
+      break
+    fi
+  fi
+  sleep 2
+done
+
+if [[ "$started" -ne 1 ]]; then
+  echo "90 秒内端口 ${HOST_PORT} 还没有 HTTP 响应，最近日志："
+  docker logs --tail 80 "$CONTAINER_NAME" || true
+  restore_old
+  exit 1
+fi
+
+trap - ERR
+if [[ "$HAS_OLD" -eq 1 ]]; then
+  docker rm -f "$PREV_NAME" >/dev/null || true
+fi
+
+echo "上线完成：${IMAGE_NAME}:${VERSION}"
+echo "本机接口：http://127.0.0.1:${HOST_PORT}"
+echo "其他机器用这台服务器的 IP 访问 ${HOST_PORT} 端口。"
+echo "查看日志：docker logs -f ${CONTAINER_NAME}"
+docker ps --filter "name=^/${CONTAINER_NAME}$" || true
