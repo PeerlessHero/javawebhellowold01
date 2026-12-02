@@ -1,35 +1,49 @@
 #!/usr/bin/env bash
-# 在 /opt/apps/deploy-pkg 打包 Spring Boot 项目。
+# 打包 GitHub 项目 PeerlessHero/javawebhellowold01。
 #
-# 目录里需要有 pom.xml 和源码。执行：
-#   bash package.sh
-#
-# 生成：
+# 产物放在部署目录：
 #   /opt/apps/deploy-pkg/target/app_new_yyyyMMddHHmmss.jar
 # 时间按 Asia/Shanghai。
+#
+# 用法：
+#   bash package.sh
+#   bash package.sh main
+#   bash package.sh cursor/springboot-deploy-script-f3e6
 #
 # 上线示例：
 #   bash deploy.sh 1.0.2 target/app_new_20261202163400.jar
 set -euo pipefail
 
 DEPLOY_DIR="${DEPLOY_DIR:-/opt/apps/deploy-pkg}"
+REPO_URL="${REPO_URL:-https://github.com/PeerlessHero/javawebhellowold01.git}"
+BRANCH="${1:-${BRANCH:-main}}"
+SRC_DIR="${SRC_DIR:-${DEPLOY_DIR}/.build/javawebhellowold01}"
 
-if [[ ! -d "$DEPLOY_DIR" ]]; then
-  echo "部署目录不存在：${DEPLOY_DIR}"
-  exit 1
-fi
-cd "$DEPLOY_DIR"
-
-if [[ ! -f pom.xml ]]; then
-  echo "缺少 ${DEPLOY_DIR}/pom.xml，无法打包。"
+if ! command -v git >/dev/null 2>&1; then
+  echo "未找到 git。"
   exit 1
 fi
 if ! command -v mvn >/dev/null 2>&1; then
   echo "未找到 mvn，请先安装 Maven。"
   exit 1
 fi
+if [[ ! "$BRANCH" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+  echo "分支名不合法：${BRANCH}"
+  exit 1
+fi
 
-echo "开始打包：${DEPLOY_DIR}"
+mkdir -p "$DEPLOY_DIR/target"
+rm -rf "$SRC_DIR"
+echo "拉取 ${REPO_URL} (${BRANCH})"
+git clone --depth 1 --branch "$BRANCH" "$REPO_URL" "$SRC_DIR"
+
+if [[ ! -f "$SRC_DIR/pom.xml" ]]; then
+  echo "仓库 ${REPO_URL} 的 ${BRANCH} 分支没有 pom.xml，无法打包。"
+  exit 1
+fi
+
+cd "$SRC_DIR"
+echo "开始打包"
 mvn -DskipTests package
 
 final_name="$(mvn -q -DforceStdout help:evaluate -Dexpression=project.build.finalName | tail -n 1 | tr -d '\r')"
@@ -49,18 +63,20 @@ else
 fi
 
 if [[ -z "$src_jar" || ! -s "$src_jar" ]]; then
-  echo "target 下没有打出可运行的 jar。"
+  echo "没有打出可运行的 jar。"
   exit 1
 fi
 
 ts="$(TZ=Asia/Shanghai date +%Y%m%d%H%M%S)"
-dest="target/app_new_${ts}.jar"
+dest_rel="target/app_new_${ts}.jar"
+dest="${DEPLOY_DIR}/${dest_rel}"
 if [[ -e "$dest" ]]; then
   sleep 1
   ts="$(TZ=Asia/Shanghai date +%Y%m%d%H%M%S)"
-  dest="target/app_new_${ts}.jar"
+  dest_rel="target/app_new_${ts}.jar"
+  dest="${DEPLOY_DIR}/${dest_rel}"
 fi
 cp -f "$src_jar" "$dest"
 
-echo "已生成：${DEPLOY_DIR}/${dest}"
-echo "上线可执行：bash deploy.sh 1.0.0 ${dest}"
+echo "已生成：${dest}"
+echo "上线可执行：bash deploy.sh 1.0.0 ${dest_rel}"
