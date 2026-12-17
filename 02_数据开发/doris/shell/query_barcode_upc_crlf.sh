@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+# 读取 SQL 文件，按分区日查询 Doris，输出「条形码 + upc商品名称」。
+# 多行结果揉成一个连续输出流：每一行逻辑记录以 \r\n（回车换行）结尾。
+#
+# 用法：
+#   sh /data/ksf/shell_sql/doris/sh/query_barcode_upc_crlf.sh \
+#      insert_dwd_taobao_branditeminfodto_allincr_merge_pt_1d_incr.sql \
+#      20261215
+#
+# 参数：
+#   $1  SQL 文件名（相对 SQL_DIR）或绝对路径；文件内为查询，返回两列：条形码、upc商品名称
+#   $2  分区日 ds_pt，例如 20261215；会替换 SQL 中的 ${ds_pt} / ${ds} / {{ds_pt}}
+set -euo pipefail
+
+########################################
+# Doris 连接配置（按环境改这里）
+########################################
+DORIS_HOST="${DORIS_HOST:-127.0.0.1}"
+DORIS_PORT="${DORIS_PORT:-9030}"
+DORIS_USER="${DORIS_USER:-root}"
+DORIS_PASS="${DORIS_PASS:-请填写密码}"
+DORIS_DB="${DORIS_DB:-请填写库名}"
+
+# SQL 目录：默认取本脚本同级上一级的 sql/，服务器可改成 /data/ksf/shell_sql/doris/sql
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+SQL_DIR="${SQL_DIR:-${SCRIPT_DIR}/../sql}"
+
+# 输出文件（可选）。留空则只打 stdout
+OUT_FILE="${OUT_FILE:-}"
+
+########################################
+# 参数校验
+########################################
+if [[ $# -lt 2 ]]; then
+  echo "用法: $0 <sql文件> <ds_pt>" >&2
+  echo "示例: $0 insert_dwd_taobao_branditeminfodto_allincr_merge_pt_1d_incr.sql 20261215" >&2
+  exit 1
+fi
+
+SQL_ARG="$1"
+DS_PT="$2"
+
+if [[ "$SQL_ARG" = /* ]]; then
+  SQL_FILE="$SQL_ARG"
+else
+  SQL_FILE="${SQL_DIR}/${SQL_ARG}"
+fi
+
+if [[ ! -f "$SQL_FILE" ]]; then
+  echo "找不到 SQL 文件: ${SQL_FILE}" >&2
+  exit 1
+fi
+
+if ! [[ "$DS_PT" =~ ^[0-9]{8}$ ]]; then
+  echo "ds_pt 应为 8 位日期，例如 20261215，当前: ${DS_PT}" >&2
+  exit 1
+fi
+
+if ! command -v mysql >/dev/null 2>&1; then
+  echo "未找到 mysql 客户端（Doris 走 MySQL 协议）。请先安装 mysql 客户端。" >&2
+  exit 1
+fi
+
+########################################
+# 加载 SQL，替换分区变量，多行空白压成便于执行的语句
+########################################
+SQL_RAW="$(cat "$SQL_FILE")"
+SQL_READY="${SQL_RAW//\$\{ds_pt\}/${DS_PT}}"
+SQL_READY="${SQL_READY//\$\{ds\}/${DS_PT}}"
+SQL_READY="${SQL_READY//\{\{ds_pt\}\}/${DS_PT}}"
+SQL_READY="${SQL_READY//\{\{ds\}\}/${DS_PT}}"
+
+# 去掉行尾注释后压空格，避免换行导致客户端解析问题；保留语义空格
+SQL_ONELINE="$(
+  printf '%s\n' "$SQL_READY" \
+    | sed -E 's/--.*$//' \
+    | tr '\n' ' ' \
+    | sed -E 's/[[:space:]]+/ /g' \
+    | sed -E 's/^ //;s/ $//'
+)"
+
+if [[ -z "$SQL_ONELINE" ]]; then
+  echo "SQL 内容为空: ${SQL_FILE}" >&2
+  exit 1
+fi
+
+########################################
+# 查询 Doris：-N 不要表头，-B 制表符分隔，两列
+########################################
+TMP_TSV="$(mktemp)"
+trap 'rm -f "$TMP_TSV"' EXIT
+
+set +e
+mysql \
+  -h"${DORIS_HOST}" \
+  -P"${DORIS_PORT}" \
+  -u"${DORIS_USER}" \
+  -p"${DORIS_PASS}" \
+  -D"${DORIS_DB}" \
+  --batch --raw --skip-column-names --default-character-set=utf8mb4 \
+  -e "${SQL_ONELINE}" \
+  >"$TMP_TSV" 2>"${TMP_TSV}.err"
+MYSQL_RC=$?
+set -e
+
+if [[ $MYSQL_RC -ne 0 ]]; then
+  echo "Doris 查询失败（exit=${MYSQL_RC}）:" >&2
+  cat "${TMP_TSV}.err" >&2 || true
+  rm -f "${TMP_TSV}.err"
+  exit "$MYSQL_RC"
+fi
+rm -f "${TMP_TSV}.err"
+
+########################################
+# 多行揉成连续输出：每行「条形码\tupc商品名称\r\n」
+# 即每条记录结尾强制回车+换行（CRLF），不再额外插入 Unix 换行
+########################################
+OUT_BUF=""
+while IFS=$'\t' read -r barcode upc_name || [[ -n "${barcode:-}" ]]; do
+  # 去掉字段里可能夹带的 \r
+  barcode="${barcode%$'\r'}"
+  upc_name="${upc_name%$'\r'}"
+  # 空行跳过
+  if [[ -z "${barcode}${upc_name}" ]]; then
+    continue
+  fi
+  OUT_BUF+="${barcode}"$'\t'"${upc_name}"$'\r\n'
+done <"$TMP_TSV"
+
+if [[ -n "$OUT_FILE" ]]; then
+  # 二进制写出，保留 CRLF
+  printf '%s' "$OUT_BUF" >"$OUT_FILE"
+  echo "已写入: ${OUT_FILE}（字节数=$(wc -c <"$OUT_FILE")）" >&2
+fi
+
+# stdout：揉成一段（内部每行逻辑记录以 \r\n 结尾）
+printf '%s' "$OUT_BUF"
