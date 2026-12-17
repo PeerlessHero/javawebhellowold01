@@ -150,5 +150,8 @@ if [[ -n "$OUT_FILE" ]]; then
   echo "已写入: ${OUT_FILE}（字节数=$(wc -c <"$OUT_FILE")）" >&2
 fi
 
-# stdout：揉成一段（内部每行逻辑记录以 \r\n 结尾）
+# 最后打印拼接好的推送字符串（每行以 \r\n 结尾）
+echo "===== 拼接字符串开始 =====" >&2
 printf '%s' "$OUT_BUF"
+echo "===== 拼接字符串结束 =====" >&2
+echo "拼接完成，字节数=${#OUT_BUF}" >&2
