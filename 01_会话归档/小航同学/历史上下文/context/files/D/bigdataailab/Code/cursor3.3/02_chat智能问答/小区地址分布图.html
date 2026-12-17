@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>地址分布图 · home / company / others</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --border: rgba(148, 163, 184, 0.25);
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --home: #2563eb;
+      --company: #dc2626;
+      --others: #111827;
+      --yellow: #fde047;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      height: 100%;
+      font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    #app {
+      display: grid;
+      grid-template-columns: minmax(300px, 380px) 1fr;
+      height: 100%;
+    }
+    .sidebar {
+      display: flex;
+      flex-direction: column;
+      border-right: 1px solid var(--border);
+      background: linear-gradient(180deg, #111827, #0f172a);
+      z-index: 500;
+    }
+    .header { padding: 18px 18px 12px; border-bottom: 1px solid var(--border); }
+    .header h1 { margin: 0 0 6px; font-size: 18px; font-weight: 700; }
+    .header p { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.5; }
+    .side-tabs, .map-tabs {
+      display: flex;
+      gap: 6px;
+      padding: 10px 12px;
+    }
+    .side-tabs { border-bottom: 1px solid var(--border); }
+    .tab-btn {
+      flex: 1;
+      border: 1px solid var(--border);
+      background: rgba(15, 23, 42, 0.85);
+      color: var(--muted);
+      border-radius: 10px;
+      padding: 8px 6px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      line-height: 1.2;
+    }
+    .tab-btn .count {
+      display: block;
+      margin-top: 2px;
+      font-size: 11px;
+      font-weight: 500;
+      opacity: 0.85;
+    }
+    .tab-btn.active {
+      color: #0f172a;
+      background: var(--yellow);
+      border-color: #facc15;
+    }
+    .tab-btn.active.home { box-shadow: inset 0 -3px 0 var(--home); }
+    .tab-btn.active.company { box-shadow: inset 0 -3px 0 var(--company); }
+    .tab-btn.active.others { box-shadow: inset 0 -3px 0 var(--others); }
+    .tab-btn.active.all { box-shadow: inset 0 -3px 0 #64748b; }
+    .tools { padding: 10px 16px 0; }
+    .tools input, .tools select {
+      width: 100%;
+      border: 1px solid var(--border);
+      background: #0b1220;
+      color: var(--text);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 13px;
+    }
+    .tools + .tools { padding-top: 8px; padding-bottom: 10px; }
+    .list { flex: 1; overflow: auto; padding: 0 12px 16px; }
+    .group-title {
+      margin: 12px 4px 8px;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .group-title .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      border: 2px solid #fde047;
+      box-shadow: 0 0 0 1px #facc15;
+    }
+    .group-title .dot.home { background: var(--home); }
+    .group-title .dot.company { background: var(--company); }
+    .group-title .dot.others { background: var(--others); }
+    .group-title .num {
+      margin-left: auto;
+      color: var(--muted);
+      font-weight: 500;
+    }
+    .card {
+      width: 100%;
+      text-align: left;
+      border: 1px solid var(--border);
+      background: rgba(30, 41, 59, 0.55);
+      color: var(--text);
+      border-radius: 10px;
+      padding: 10px 12px;
+      margin-bottom: 8px;
+      cursor: pointer;
+    }
+    .card:hover, .card.active {
+      border-color: rgba(250, 204, 21, 0.55);
+      background: rgba(250, 204, 21, 0.08);
+    }
+    .card .name {
+      font-size: 14px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .card .badge {
+      font-size: 10px;
+      font-weight: 700;
+      border-radius: 999px;
+      padding: 2px 7px;
+      background: var(--yellow);
+      color: #713f12;
+      border: 1px solid #facc15;
+      flex-shrink: 0;
+    }
+    .card.home { border-left: 3px solid var(--home); }
+    .card.company { border-left: 3px solid var(--company); }
+    .card.others { border-left: 3px solid var(--others); }
+    .card .meta { margin-top: 4px; font-size: 12px; color: var(--muted); }
+    .card .addr { margin-top: 4px; font-size: 12px; line-height: 1.45; color: #cbd5e1; }
+    .empty {
+      border: 1px dashed var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      color: var(--muted);
+      font-size: 12px;
+      margin-bottom: 8px;
+      line-height: 1.5;
+    }
+    .note {
+      padding: 8px 16px 14px;
+      font-size: 11px;
+      color: var(--muted);
+      line-height: 1.45;
+      border-top: 1px solid var(--border);
+    }
+    .map-wrap {
+      position: relative;
+      height: 100%;
+      width: 100%;
+      min-height: 0;
+    }
+    #map { height: 100%; width: 100%; }
+    .map-tabs {
+      position: absolute;
+      top: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 1000;
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 6px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+      min-width: min(520px, calc(100% - 24px));
+    }
+    .map-tabs .tab-btn { padding: 10px 8px; font-size: 13px; }
+    .marker-wrap {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      background: #fde047;
+      border: 2px solid #facc15;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .marker-pin {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      border: 2px solid #fff;
+    }
+    .marker-pin.home { background: #2563eb; }
+    .marker-pin.company { background: #dc2626; }
+    .marker-pin.others { background: #111827; }
+    .leaflet-popup-content { margin: 10px 12px; font-size: 13px; line-height: 1.45; }
+    .leaflet-popup-content strong { font-size: 14px; }
+    .pop-meta { color: #64748b; margin-top: 4px; }
+    .pop-addr { margin-top: 6px; color: #334155; }
+    @media (max-width: 860px) {
+      #app { grid-template-columns: 1fr; grid-template-rows: 48vh 1fr; }
+      .sidebar { border-right: 0; border-bottom: 1px solid var(--border); }
+      .map-tabs { left: 12px; right: 12px; transform: none; min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <aside class="sidebar">
+      <div class="header">
+        <h1>地址分布图</h1>
+        <p>按 home / company / others 分类 · 默认显示全部</p>
+      </div>
+      <div class="side-tabs" id="sideTabs"></div>
+      <div class="tools">
+        <input id="searchInput" type="search" placeholder="搜索名称 / 地址 / 区" />
+      </div>
+      <div class="tools">
+        <select id="coordMode" title="高德底图使用 GCJ-02（火星坐标）">
+          <option value="gcj" selected>坐标按高德/GCJ-02（不转换）</option>
+          <option value="wgs">坐标是 GPS/WGS-84（自动转高德）</option>
+        </select>
+      </div>
+      <div class="list" id="placeList"></div>
+      <div class="note">
+        标点按你提供的高精度经纬度落点。高德底图为 GCJ-02；若坐标来自 GPS/WGS-84，可在上方切换「自动转高德」。
+      </div>
+    </aside>
+    <div class="map-wrap">
+      <div class="map-tabs" id="mapTabs"></div>
+      <div id="map"></div>
+    </div>
+  </div>
+
+  <script>
+    const categoryMeta = {
+      all: { label: "全部", className: "all" },
+      home: { label: "home", className: "home", tip: "蓝色黄底" },
+      company: { label: "company", className: "company", tip: "红色黄底" },
+      others: { label: "others", className: "others", tip: "黑色黄底" }
+    };
+
+    // 坐标按你提供的高精度经纬度落点（经度,纬度）
+    const homes = [
+      { name: "永和一村", district: "静安区", city: "上海市", address: "上海市静安区汶水路649弄西首44-75号", lng: 121.429667, lat: 31.289938 },
+      { name: "欣嘉苑南区", district: "徐汇区", city: "上海市", address: "上海市徐汇区苍梧路468弄之1-28号", lng: 121.411719, lat: 31.178579 },
+      { name: "罗秀苑-北区", district: "闵行区", city: "上海市", address: "上海市闵行区上中西路1555弄1-23号", lng: 121.411466, lat: 31.128338 },
+      { name: "锦博苑", district: "浦东新区", city: "上海市", address: "上海市浦东新区高科西路2111弄1-166号", lng: 121.537135, lat: 31.189418 },
+      { name: "金唐公寓", district: "浦东新区", city: "上海市", address: "上海市浦东新区创新西路75弄1-136号", lng: 121.658209, lat: 31.201885 },
+      { name: "中界村高桥队秦家宅152号楼", district: "浦东新区", city: "上海市", address: "上海市浦东新区谷霖白领公寓西侧100米", lng: 121.568221, lat: 31.189571 },
+      { name: "中关村公寓", district: "普陀区", city: "上海市", address: "上海市普陀区曹杨路710弄1-33号(曹杨路地铁站出入口步行280米)", lng: 121.415547, lat: 31.24067 },
+      { name: "潼港六村南区前六村", district: "浦东新区", city: "上海市", address: "上海市浦东新区清溪路与和龙路交叉口西140米", lng: 121.572266, lat: 31.341485 },
+      { name: "梦里水乡酒店公寓", district: "宝山区", city: "上海市", address: "上海市宝山区真陈路868号", lng: 121.346471, lat: 31.304005 },
+      { name: "市台路388号大楼", district: "宝山区", city: "上海市", address: "上海市宝山区市台路388号", lng: 121.352589, lat: 31.314846 },
+      { name: "绿地象屿德馨嘉苑", district: "昆山市", city: "苏州市", address: "苏州市昆山市花桥镇绿地大道1299号", lng: 121.093138, lat: 31.291398 },
+      { name: "南翔秀城嘉孚雅苑", district: "嘉定区", city: "上海市", address: "上海市嘉定区嘉吉路60弄", lng: 121.27087, lat: 31.301776 },
+      { name: "嘉翔苑", district: "嘉定区", city: "上海市", address: "上海市嘉定区乐惠路701弄1号", lng: 121.268919, lat: 31.305216 }
+    ];
+
+    // company: 红色黄底 —— 坐标按你提供的高精度经纬度（经度,纬度）
+    const companies = [
+      { name: "移动公司万荣局", district: "静安区", city: "上海市", address: "上海市静安区彭浦镇江场西路355号移动公司万荣局", lng: 121.44051, lat: 31.297151 },
+      { name: "新汇园91号楼", district: "徐汇区", city: "上海市", address: "上海市徐汇区钦州北路1122号新汇园", lng: 121.403332, lat: 31.178937 },
+      { name: "上海银行大厦", district: "浦东新区", city: "上海市", address: "上海市浦东新区东园路189号(陆家嘴地铁站3号口步行370米)", lng: 121.504577, lat: 31.239896 },
+      { name: "上海银行(数据处理中心)", district: "浦东新区", city: "上海市", address: "上海市浦东新区锦绣东路4518号", lng: 121.669754, lat: 31.24728 },
+      { name: "睿翔园", district: "浦东新区", city: "上海市", address: "上海市浦东新区瑞昌路277号", lng: 121.673083, lat: 31.248306 },
+      { name: "东方金融广场", district: "浦东新区", city: "上海市", address: "上海市浦东新区世纪大道1168号(世纪大道地铁站12号口步行420米)", lng: 121.522622, lat: 31.230036 },
+      { name: "上海财经大学国家大学科技园", district: "杨浦区", city: "上海市", address: "上海市杨浦区纪念路8号", lng: 121.49189, lat: 31.296648 },
+      { name: "申通信息广场", district: "徐汇区", city: "上海市", address: "上海市徐汇区淮海西路55号(交通大学地铁站4号口步行130米)", lng: 121.434362, lat: 31.201339 },
+      { name: "上汽大通汽车有限公司", district: "杨浦区", city: "上海市", address: "上海市杨浦区军工路2500号", lng: 121.546512, lat: 31.326717 },
+      { name: "上海汇众汽车制造有限公司", district: "浦东新区", city: "上海市", address: "上海市浦东新区上海浦东南路1493号", lng: 121.519591, lat: 31.221605 },
+      { name: "上海威立雅自来水有限公司采购中心", district: "浦东新区", city: "上海市", address: "上海市浦东新区塘桥街道浦建路703号", lng: 121.529164, lat: 31.208323 },
+      { name: "上海汽车变速器有限公司", district: "嘉定区", city: "上海市", address: "上海市嘉定区世盛路599号", lng: 121.188785, lat: 31.392218 },
+      { name: "上海良信电器股份有限公司", district: "浦东新区", city: "上海市", address: "上海市浦东新区申江南路2000号", lng: 121.633671, lat: 31.12254 },
+      { name: "米思米精密机械有限公司(中国)", district: "静安区", city: "上海市", address: "上海市静安区天目西路街道天目西路128号企业中心一座10楼(大门华康路夜城公园对面)", lng: 121.458525, lat: 31.245275 },
+      { name: "汇宝中心大厦", district: "浦东新区", city: "上海市", address: "上海市浦东新区沪南公路2633弄", lng: 121.567959, lat: 31.147536 },
+      { name: "虹淞大厦", district: "闵行区", city: "上海市", address: "上海市闵行区虹井路185号(龙柏新村地铁站3号口步行230米)", lng: 121.370331, lat: 31.174961 },
+      { name: "康师傅大楼", district: "闵行区", city: "上海市", address: "上海市闵行区白樟路", lng: 121.369163, lat: 31.172939 },
+      { name: "莱茵·虹景中心", district: "闵行区", city: "上海市", address: "上海市闵行区吴中路1439号(龙柏新村地铁站3号口步行500米)", lng: 121.373353, lat: 31.172141 }
+    ];
+
+    // others: 黑色黄底 —— 坐标按你提供的高精度经纬度（经度,纬度）
+    const othersList = [
+      { name: "上海西郊骨科医院/上海西郊众植口腔门诊部", district: "长宁区", city: "上海市", address: "上海市长宁区剑河路595号", lng: 121.368919, lat: 31.207772 },
+      { name: "昆山市第一人民医院(东部院区)", district: "昆山市", city: "苏州市", address: "苏州市昆山市前进东路566号(白河潭地铁站3西北口步行170米)", lng: 121.025911, lat: 31.3858 }
+    ];
+
+    const places = [
+      ...homes.map((p) => ({ ...p, category: "home" })),
+      ...companies.map((p) => ({ ...p, category: "company" })),
+      ...othersList.map((p) => ({ ...p, category: "others" }))
+    ].map((item, index) => ({ ...item, id: String(index + 1) }));
+
+    let activeCategory = "all";
+    let activeId = "";
+    const markerById = new Map();
+
+    // —— WGS-84 → GCJ-02（高德/国内地图常用）——
+    function outOfChina(lng, lat) {
+      return lng < 72.004 || lng > 137.8347 || lat < 0.8293 || lat > 55.8271;
+    }
+    function transformLat(lng, lat) {
+      let ret = -100.0 + 2.0 * lng + 3.0 * lat + 0.2 * lat * lat + 0.1 * lng * lat + 0.2 * Math.sqrt(Math.abs(lng));
+      ret += (20.0 * Math.sin(6.0 * lng * Math.PI) + 20.0 * Math.sin(2.0 * lng * Math.PI)) * 2.0 / 3.0;
+      ret += (20.0 * Math.sin(lat * Math.PI) + 40.0 * Math.sin(lat / 3.0 * Math.PI)) * 2.0 / 3.0;
+      ret += (160.0 * Math.sin(lat / 12.0 * Math.PI) + 320 * Math.sin(lat * Math.PI / 30.0)) * 2.0 / 3.0;
+      return ret;
+    }
+    function transformLng(lng, lat) {
+      let ret = 300.0 + lng + 2.0 * lat + 0.1 * lng * lng + 0.1 * lng * lat + 0.1 * Math.sqrt(Math.abs(lng));
+      ret += (20.0 * Math.sin(6.0 * lng * Math.PI) + 20.0 * Math.sin(2.0 * lng * Math.PI)) * 2.0 / 3.0;
+      ret += (20.0 * Math.sin(lng * Math.PI) + 40.0 * Math.sin(lng / 3.0 * Math.PI)) * 2.0 / 3.0;
+      ret += (150.0 * Math.sin(lng / 12.0 * Math.PI) + 300.0 * Math.sin(lng / 30.0 * Math.PI)) * 2.0 / 3.0;
+      return ret;
+    }
+    function wgs84ToGcj02(lng, lat) {
+      if (outOfChina(lng, lat)) return [lng, lat];
+      const a = 6378245.0;
+      const ee = 0.00669342162296594323;
+      let dLat = transformLat(lng - 105.0, lat - 35.0);
+      let dLng = transformLng(lng - 105.0, lat - 35.0);
+      const radLat = lat / 180.0 * Math.PI;
+      let magic = Math.sin(radLat);
+      magic = 1 - ee * magic * magic;
+      const sqrtMagic = Math.sqrt(magic);
+      dLat = (dLat * 180.0) / ((a * (1 - ee)) / (magic * sqrtMagic) * Math.PI);
+      dLng = (dLng * 180.0) / (a / sqrtMagic * Math.cos(radLat) * Math.PI);
+      return [lng + dLng, lat + dLat];
+    }
+
+    function displayLngLat(p) {
+      const mode = document.getElementById("coordMode").value;
+      // 默认用高精度 GCJ；若选择 WGS，则对高精度点再走一遍转换（仅当你确认源是 WGS 时）
+      if (mode === "wgs") {
+        const [lng, lat] = wgs84ToGcj02(p.lng, p.lat);
+        return { lng, lat };
+      }
+      return { lng: p.lng, lat: p.lat };
+    }
+
+    const map = L.map("map", { zoomControl: true }).setView([31.23, 121.40], 10);
+    L.tileLayer("https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}", {
+      subdomains: ["1", "2", "3", "4"],
+      maxZoom: 18,
+      attribution: "&copy; 高德地图 · GCJ-02"
+    }).addTo(map);
+    const markersLayer = L.layerGroup().addTo(map);
+
+    function counts() {
+      return {
+        all: places.length,
+        home: homes.length,
+        company: companies.length,
+        others: othersList.length
+      };
+    }
+
+    function createIcon(category) {
+      return L.divIcon({
+        className: "",
+        html: `<div class="marker-wrap"><div class="marker-pin ${category}"></div></div>`,
+        iconSize: [30, 30],
+        iconAnchor: [15, 15],
+        popupAnchor: [0, -15]
+      });
+    }
+
+    function renderTabs() {
+      const c = counts();
+      const specs = [
+        { key: "all", label: "全部", count: c.all },
+        { key: "home", label: "home", count: c.home },
+        { key: "company", label: "company", count: c.company },
+        { key: "others", label: "others", count: c.others }
+      ];
+      ["sideTabs", "mapTabs"].forEach((id) => {
+        const box = document.getElementById(id);
+        box.innerHTML = "";
+        specs.forEach((s) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = `tab-btn ${s.key}` + (activeCategory === s.key ? " active" : "");
+          btn.innerHTML = `${s.label}<span class="count">${s.count}</span>`;
+          btn.addEventListener("click", () => {
+            activeCategory = s.key;
+            refresh();
+          });
+          box.appendChild(btn);
+        });
+      });
+    }
+
+    function getFiltered() {
+      const q = document.getElementById("searchInput").value.trim().toLowerCase();
+      return places.filter((p) => {
+        const hitQ = !q || [p.name, p.address, p.district, p.city, p.note, p.category].join(" ").toLowerCase().includes(q);
+        const hitC = activeCategory === "all" || p.category === activeCategory;
+        return hitQ && hitC;
+      });
+    }
+
+    function renderMarkers(list) {
+      markersLayer.clearLayers();
+      markerById.clear();
+      const pts = [];
+      list.forEach((p) => {
+        const { lng, lat } = displayLngLat(p);
+        pts.push([lat, lng]);
+        const marker = L.marker([lat, lng], {
+          icon: createIcon(p.category),
+          title: p.name
+        });
+        marker.bindPopup(`
+          <strong>${p.name}</strong>
+          <div class="pop-meta">${p.category} · ${p.city} · ${p.district}</div>
+          <div class="pop-addr">${p.address}</div>
+          <div class="pop-meta">经纬度：${lng}, ${lat}</div>
+        `);
+        marker.on("click", () => {
+          activeId = p.id;
+          renderList(list);
+        });
+        marker.addTo(markersLayer);
+        markerById.set(p.id, { marker, lng, lat });
+      });
+      if (pts.length) {
+        map.fitBounds(L.latLngBounds(pts).pad(0.18));
+      }
+    }
+
+    function renderGroup(container, cat, items, list) {
+      const h = document.createElement("div");
+      h.className = "group-title";
+      h.innerHTML = `<span class="dot ${cat}"></span>${cat}<span class="num">${items.length} 个</span>`;
+      container.appendChild(h);
+
+      if (!items.length) {
+        const empty = document.createElement("div");
+        empty.className = "empty";
+        empty.textContent = cat === "home" ? "暂无 home 点位" : `暂无 ${cat} 点位，后续可继续添加`;
+        container.appendChild(empty);
+        return;
+      }
+
+      items.forEach((p, idx) => {
+        const btn = document.createElement("button");
+        btn.className = `card ${p.category}` + (p.id === activeId ? " active" : "");
+        btn.innerHTML = `
+          <div class="name"><span class="badge">${p.category}</span>${idx + 1}. ${p.name}</div>
+          <div class="meta">${p.city} · ${p.district} · ${p.lng}, ${p.lat}</div>
+          <div class="addr">${p.address}</div>
+        `;
+        btn.addEventListener("click", () => {
+          activeId = p.id;
+          renderList(list);
+          const hit = markerById.get(p.id);
+          if (hit) {
+            map.setView([hit.lat, hit.lng], 16);
+            hit.marker.openPopup();
+          }
+        });
+        container.appendChild(btn);
+      });
+    }
+
+    function renderList(list) {
+      const box = document.getElementById("placeList");
+      box.innerHTML = "";
+      const order = activeCategory === "all"
+        ? ["home", "company", "others"]
+        : [activeCategory];
+
+      order.forEach((cat) => {
+        const items = list.filter((p) => p.category === cat);
+        const showEmpty = activeCategory === "all" || activeCategory === cat;
+        if (items.length || showEmpty) {
+          renderGroup(box, cat, items, list);
+        }
+      });
+    }
+
+    function refresh() {
+      renderTabs();
+      const list = getFiltered();
+      renderMarkers(list);
+      renderList(list);
+      setTimeout(() => map.invalidateSize(), 0);
+    }
+
+    document.getElementById("searchInput").addEventListener("input", refresh);
+    document.getElementById("coordMode").addEventListener("change", refresh);
+    refresh();
+  </script>
+</body>
+</html>
