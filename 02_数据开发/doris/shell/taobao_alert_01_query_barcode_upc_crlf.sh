@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
-# 读取 SQL 文件，按分区日查询 Doris，输出「条形码 + upc商品名称」。
-# 多行结果揉成一个连续输出流：每一行逻辑记录以 \r\n（回车换行）结尾。
+# 读取 SQL 文件，按分区日查询 Doris，拼推送正文：
+#   第1行：ds=YYYYMMDD
+#   第2行：条形码、upc商品名称   （固定表头）
+#   之后每行：条形码、upc商品名称（字段用顿号、分隔）
+# 多行揉成一个连续字符串，每行逻辑记录以 \r\n（回车换行）结尾。
 #
 # 用法：
 #   sh /data/ksf/shell_sql/doris/sh/taobao_alert_01_query_barcode_upc_crlf.sh \
@@ -123,19 +126,22 @@ fi
 rm -f "${TMP_TSV}.err"
 
 ########################################
-# 多行揉成连续输出：每行「条形码\tupc商品名称\r\n」
-# 即每条记录结尾强制回车+换行（CRLF），不再额外插入 Unix 换行
+# 推送正文：
+#   ds=20261215\r\n
+#   条形码、upc商品名称\r\n
+#   6921xxx、康师傅冰红茶\r\n
+# 揉成一段字符串，每行结尾强制 CRLF
 ########################################
-OUT_BUF=""
+OUT_BUF="ds=${DS_PT}"$'\r\n'
+OUT_BUF+="条形码、upc商品名称"$'\r\n'
 while IFS=$'\t' read -r barcode upc_name || [[ -n "${barcode:-}" ]]; do
-  # 去掉字段里可能夹带的 \r
   barcode="${barcode%$'\r'}"
   upc_name="${upc_name%$'\r'}"
-  # 空行跳过
   if [[ -z "${barcode}${upc_name}" ]]; then
     continue
   fi
-  OUT_BUF+="${barcode}"$'\t'"${upc_name}"$'\r\n'
+  # 字段内若含顿号，仍原样输出；行内用顿号分隔两列
+  OUT_BUF+="${barcode}、${upc_name}"$'\r\n'
 done <"$TMP_TSV"
 
 if [[ -n "$OUT_FILE" ]]; then
