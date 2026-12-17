@@ -3,8 +3,8 @@
 # 多行结果揉成一个连续输出流：每一行逻辑记录以 \r\n（回车换行）结尾。
 #
 # 用法：
-#   sh /data/ksf/shell_sql/doris/sh/query_barcode_upc_crlf.sh \
-#      insert_dwd_taobao_branditeminfodto_allincr_merge_pt_1d_incr.sql \
+#   sh /data/ksf/shell_sql/doris/sh/taobao_alert_01_query_barcode_upc_crlf.sh \
+#      taobao_alert_01_select.sql \
 #      20261215
 #   # 第二参数也可带时分秒：20261215120000 → 截前 8 位 → data_date=2026-12-15
 #
@@ -35,8 +35,8 @@ OUT_FILE="${OUT_FILE:-}"
 ########################################
 if [[ $# -lt 2 ]]; then
   echo "用法: $0 <sql文件> <日期参数>" >&2
-  echo "示例: $0 insert_dwd_taobao_branditeminfodto_allincr_merge_pt_1d_incr.sql 20261215" >&2
-  echo "      $0 xxx.sql 20261215120000   # 截前8位后转 ${data_date}=2026-12-15" >&2
+  echo "示例: $0 taobao_alert_01_select.sql 20261215" >&2
+  echo "      $0 taobao_alert_01_select.sql 20261215120000   # 截前8位后转 \${data_date}=2026-12-15" >&2
   exit 1
 fi
 
