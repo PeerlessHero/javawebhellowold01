@@ -1,0 +1,680 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>上海三甲医院分布图</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: rgba(15, 23, 42, 0.92);
+      --panel-border: rgba(148, 163, 184, 0.25);
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-2: #34d399;
+      --chip: rgba(56, 189, 248, 0.12);
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      height: 100%;
+      font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+
+    #app {
+      display: grid;
+      grid-template-columns: 380px 1fr;
+      height: 100%;
+    }
+
+    .sidebar {
+      display: flex;
+      flex-direction: column;
+      background: linear-gradient(180deg, #111827 0%, #0f172a 100%);
+      border-right: 1px solid var(--panel-border);
+      z-index: 500;
+    }
+
+    .header {
+      padding: 20px 20px 12px;
+      border-bottom: 1px solid var(--panel-border);
+    }
+
+    .header h1 {
+      margin: 0 0 6px;
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+    }
+
+    .header p {
+      margin: 0;
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      padding: 12px 16px;
+    }
+
+    .stat {
+      background: var(--chip);
+      border: 1px solid rgba(56, 189, 248, 0.2);
+      border-radius: 10px;
+      padding: 10px 8px;
+      text-align: center;
+    }
+
+    .stat .num {
+      font-size: 20px;
+      font-weight: 700;
+      color: var(--accent);
+    }
+
+    .stat .label {
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .controls {
+      padding: 0 16px 12px;
+      display: grid;
+      gap: 8px;
+    }
+
+    .controls input,
+    .controls select {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--panel-border);
+      background: #1e293b;
+      color: var(--text);
+      outline: none;
+      font-size: 13px;
+    }
+
+    .controls input:focus,
+    .controls select:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.15);
+    }
+
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 0 16px 12px;
+    }
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--muted);
+      background: rgba(30, 41, 59, 0.8);
+      border: 1px solid var(--panel-border);
+      border-radius: 999px;
+      padding: 4px 10px;
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+    }
+
+    .list {
+      flex: 1;
+      overflow: auto;
+      padding: 0 12px 16px;
+    }
+
+    .card {
+      width: 100%;
+      text-align: left;
+      background: rgba(30, 41, 59, 0.65);
+      border: 1px solid transparent;
+      border-radius: 12px;
+      padding: 12px;
+      margin-bottom: 8px;
+      color: inherit;
+      cursor: pointer;
+      transition: 0.15s ease;
+    }
+
+    .card:hover,
+    .card.active {
+      border-color: rgba(56, 189, 248, 0.45);
+      background: rgba(56, 189, 248, 0.12);
+      transform: translateY(-1px);
+    }
+
+    .card .name {
+      font-size: 14px;
+      font-weight: 600;
+      margin-bottom: 4px;
+    }
+
+    .card .campus {
+      font-size: 12px;
+      color: var(--accent-2);
+      margin-bottom: 4px;
+    }
+
+    .card .meta {
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 4px;
+    }
+
+    .card .addr {
+      font-size: 12px;
+      color: #cbd5e1;
+      line-height: 1.4;
+    }
+
+    .tag {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: rgba(52, 211, 153, 0.15);
+      color: var(--accent-2);
+      font-size: 11px;
+    }
+
+    .tag.spec { background: rgba(251, 191, 36, 0.15); color: #fbbf24; }
+    .tag.tcm { background: rgba(248, 113, 113, 0.15); color: #f87171; }
+    .tag.child { background: rgba(167, 139, 250, 0.18); color: #a78bfa; }
+    .tag.hq { background: rgba(56, 189, 248, 0.18); color: #38bdf8; }
+
+    #map {
+      width: 100%;
+      height: 100%;
+      background: #0b1220;
+    }
+
+    .leaflet-container {
+      background: #0b1220;
+      font: 13px/1.4 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+
+    .leaflet-popup-content-wrapper {
+      background: #111827;
+      color: var(--text);
+      border-radius: 12px;
+      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+      border: 1px solid var(--panel-border);
+    }
+
+    .leaflet-popup-tip { background: #111827; }
+    .leaflet-popup-content { margin: 12px 14px; }
+    .leaflet-popup-content strong { font-size: 14px; }
+    .leaflet-popup-content .pop-campus {
+      color: var(--accent-2);
+      font-size: 12px;
+      margin-top: 4px;
+    }
+    .leaflet-popup-content .pop-meta {
+      color: var(--muted);
+      font-size: 12px;
+      margin: 6px 0;
+    }
+    .leaflet-popup-content .pop-addr {
+      font-size: 12px;
+      line-height: 1.45;
+    }
+
+    .marker-pin {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      border: 2px solid #fff;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+    }
+
+    .marker-pin.hq {
+      width: 16px;
+      height: 16px;
+      border-width: 3px;
+    }
+
+    .footer-note {
+      padding: 10px 16px 14px;
+      border-top: 1px solid var(--panel-border);
+      font-size: 11px;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+
+    .mobile-toggle {
+      display: none;
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      z-index: 1000;
+      border: none;
+      border-radius: 10px;
+      padding: 10px 14px;
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--panel-border);
+      cursor: pointer;
+      backdrop-filter: blur(8px);
+    }
+
+    @media (max-width: 900px) {
+      #app { grid-template-columns: 1fr; }
+      .sidebar {
+        position: absolute;
+        inset: 0 auto 0 0;
+        width: min(90vw, 380px);
+        transform: translateX(-105%);
+        transition: transform 0.2s ease;
+      }
+      .sidebar.open { transform: translateX(0); }
+      .mobile-toggle { display: block; }
+    }
+  </style>
+</head>
+<body>
+  <button class="mobile-toggle" id="toggleSidebar">医院列表</button>
+  <div id="app">
+    <aside class="sidebar" id="sidebar">
+      <div class="header">
+        <h1>上海三甲医院分布图</h1>
+        <p>纳入三甲医院各院区；单独执业且非三甲的分院（如中山医院青浦分院、金山医院等三乙机构）已剔除。</p>
+      </div>
+
+      <div class="stats">
+        <div class="stat"><div class="num" id="countHospital">0</div><div class="label">三甲医院</div></div>
+        <div class="stat"><div class="num" id="countCampus">0</div><div class="label">院区点位</div></div>
+        <div class="stat"><div class="num" id="countVisible">0</div><div class="label">当前显示</div></div>
+      </div>
+
+      <div class="controls">
+        <input id="searchInput" type="search" placeholder="搜索医院 / 院区 / 地址 / 区县…" />
+        <select id="districtFilter">
+          <option value="">全部区县</option>
+        </select>
+        <select id="typeFilter">
+          <option value="">全部类型</option>
+          <option value="综合医院">综合医院</option>
+          <option value="专科医院">专科医院</option>
+          <option value="中医/中西医">中医/中西医</option>
+          <option value="妇幼儿童">妇幼儿童</option>
+        </select>
+        <select id="roleFilter">
+          <option value="">全部院区</option>
+          <option value="总院">仅总院</option>
+          <option value="院区">仅分院区</option>
+        </select>
+      </div>
+
+      <div class="legend">
+        <span class="legend-item"><span class="dot" style="background:#38bdf8"></span>综合</span>
+        <span class="legend-item"><span class="dot" style="background:#fbbf24"></span>专科</span>
+        <span class="legend-item"><span class="dot" style="background:#f87171"></span>中医</span>
+        <span class="legend-item"><span class="dot" style="background:#a78bfa"></span>妇幼儿童</span>
+      </div>
+
+      <div class="list" id="hospitalList"></div>
+
+      <div class="footer-note">
+        口径：卫健委名单中等次为「甲」的机构及其执业地址中的主要院区；坐标为近似位置。已排除单独列为三级乙等的分院机构。数据更新至 2025-03。
+      </div>
+    </aside>
+    <div id="map"></div>
+  </div>
+
+  <script>
+    /**
+     * 上海三甲医院院区点位
+     * - 同一三甲机构下的院区全部纳入
+     * - 单独列为非三甲的分院机构已排除（如中山青浦分院、金山医院）
+     */
+    const campuses = [
+      // 儿科医院
+      { hospital: "复旦大学附属儿科医院", campus: "闵行院区（总院）", role: "总院", district: "闵行区", type: "妇幼儿童", category: "儿童医院", address: "上海市万源路399号", lat: 31.1548, lng: 121.3895 },
+      { hospital: "复旦大学附属儿科医院", campus: "徐汇院区", role: "院区", district: "徐汇区", type: "妇幼儿童", category: "儿童医院", address: "上海市医学院路130号", lat: 31.1945, lng: 121.4508 },
+
+      // 妇产科医院
+      { hospital: "复旦大学附属妇产科医院", campus: "黄浦院区（总院）", role: "总院", district: "黄浦区", type: "妇幼儿童", category: "妇产（科）医院", address: "上海市黄浦区方斜路566号", lat: 31.2148, lng: 121.4805 },
+      { hospital: "复旦大学附属妇产科医院", campus: "沈阳路院区", role: "院区", district: "杨浦区", type: "妇幼儿童", category: "妇产（科）医院", address: "上海市沈阳路128号", lat: 31.2688, lng: 121.5185 },
+
+      // 华山医院（不含独立非三甲分院）
+      { hospital: "复旦大学附属华山医院", campus: "总院", role: "总院", district: "静安区", type: "综合医院", category: "综合医院", address: "上海市乌鲁木齐中路12号", lat: 31.2150, lng: 121.4422 },
+      { hospital: "复旦大学附属华山医院", campus: "浦东院区", role: "院区", district: "浦东新区", type: "综合医院", category: "综合医院", address: "上海市浦东新区红枫路525号", lat: 31.2458, lng: 121.5892 },
+      { hospital: "复旦大学附属华山医院", campus: "虹桥院区", role: "院区", district: "闵行区", type: "综合医院", category: "综合医院", address: "上海市闵行区金光路958号", lat: 31.1885, lng: 121.3188 },
+      { hospital: "复旦大学附属华山医院", campus: "宝山院区", role: "院区", district: "宝山区", type: "综合医院", category: "综合医院", address: "上海市宝山区陆翔路108号", lat: 31.3788, lng: 121.3855 },
+      { hospital: "复旦大学附属华山医院", campus: "江苏路分部", role: "院区", district: "长宁区", type: "综合医院", category: "综合医院", address: "上海市江苏路796号", lat: 31.2188, lng: 121.4285 },
+
+      // 眼耳鼻喉科医院
+      { hospital: "复旦大学附属眼耳鼻喉科医院", campus: "汾阳路院区（总院）", role: "总院", district: "徐汇区", type: "专科医院", category: "耳鼻喉科医院", address: "上海市汾阳路83号", lat: 31.2086, lng: 121.4508 },
+      { hospital: "复旦大学附属眼耳鼻喉科医院", campus: "宝庆路院区", role: "院区", district: "徐汇区", type: "专科医院", category: "耳鼻喉科医院", address: "上海市宝庆路19号", lat: 31.2072, lng: 121.4492 },
+      { hospital: "复旦大学附属眼耳鼻喉科医院", campus: "浦江院区", role: "院区", district: "闵行区", type: "专科医院", category: "耳鼻喉科医院", address: "上海市闵行区江月路2600号", lat: 31.0788, lng: 121.5085 },
+
+      // 中山医院（不含青浦分院——单独列为三级乙等）
+      { hospital: "复旦大学附属中山医院", campus: "枫林路院区（总院）", role: "总院", district: "徐汇区", type: "综合医院", category: "综合医院", address: "上海市枫林路180号", lat: 31.1948, lng: 121.4535 },
+      { hospital: "复旦大学附属中山医院", campus: "斜土路院区", role: "院区", district: "徐汇区", type: "综合医院", category: "综合医院", address: "上海市斜土路1609号", lat: 31.1988, lng: 121.4485 },
+      { hospital: "复旦大学附属中山医院", campus: "医学院路院区", role: "院区", district: "徐汇区", type: "综合医院", category: "综合医院", address: "上海市医学院路111号", lat: 31.1962, lng: 121.4518 },
+      { hospital: "复旦大学附属中山医院", campus: "佘山院区", role: "院区", district: "松江区", type: "综合医院", category: "综合医院", address: "上海市松江区佘山镇刘家山村456号", lat: 31.0955, lng: 121.1988 },
+
+      // 肿瘤医院
+      { hospital: "复旦大学附属肿瘤医院", campus: "徐汇院区（总院）", role: "总院", district: "徐汇区", type: "专科医院", category: "肿瘤医院", address: "上海市东安路270号", lat: 31.1908, lng: 121.4582 },
+      { hospital: "复旦大学附属肿瘤医院", campus: "浦东院区", role: "院区", district: "浦东新区", type: "专科医院", category: "肿瘤医院", address: "上海市浦东新区康新公路4333号", lat: 31.1288, lng: 121.5685 },
+      { hospital: "复旦大学附属肿瘤医院", campus: "徐汇院区（红曲路）", role: "院区", district: "徐汇区", type: "专科医院", category: "肿瘤医院", address: "上海市红曲路688号", lat: 31.1688, lng: 121.4385 },
+
+      // 长征医院
+      { hospital: "海军军医大学第二附属医院（长征医院）", campus: "黄浦院区（总院）", role: "总院", district: "黄浦区", type: "综合医院", category: "综合医院", address: "上海市凤阳路415号", lat: 31.2342, lng: 121.4712 },
+
+      // 东方肝胆
+      { hospital: "海军军医大学第三附属医院（东方肝胆外科医院）", campus: "嘉定院区（总院）", role: "总院", district: "嘉定区", type: "专科医院", category: "其他专科医院", address: "上海市墨玉北路700号", lat: 31.2948, lng: 121.1995 },
+      { hospital: "海军军医大学第三附属医院（东方肝胆外科医院）", campus: "杨浦院区", role: "院区", district: "杨浦区", type: "专科医院", category: "其他专科医院", address: "上海市长海路225号", lat: 31.3055, lng: 121.5148 },
+
+      // 长海医院
+      { hospital: "海军军医大学第一附属医院（长海医院）", campus: "杨浦院区（总院）", role: "总院", district: "杨浦区", type: "综合医院", category: "综合医院", address: "上海市长海路168号", lat: 31.3046, lng: 121.5122 },
+      { hospital: "海军军医大学第一附属医院（长海医院）", campus: "虹口院区", role: "院区", district: "虹口区", type: "综合医院", category: "综合医院", address: "上海市虹口区东江湾路15号", lat: 31.2788, lng: 121.4785 },
+
+      // 华东医院
+      { hospital: "华东医院", campus: "延安西路院区（总院）", role: "总院", district: "静安区", type: "综合医院", category: "综合医院", address: "上海市延安西路221号", lat: 31.2216, lng: 121.4392 },
+      { hospital: "华东医院", campus: "世博院区", role: "院区", district: "浦东新区", type: "综合医院", category: "综合医院", address: "上海市世博村路300号", lat: 31.1888, lng: 121.4885 },
+      { hospital: "华东医院", campus: "闵行院区", role: "院区", district: "闵行区", type: "综合医院", category: "综合医院", address: "上海市春申路2869号", lat: 31.1088, lng: 121.3885 },
+
+      // 九院
+      { hospital: "上海交通大学医学院附属第九人民医院", campus: "黄浦院区（总院）", role: "总院", district: "黄浦区", type: "综合医院", category: "综合医院", address: "上海市制造局路639号", lat: 31.2042, lng: 121.4816 },
+      { hospital: "上海交通大学医学院附属第九人民医院", campus: "黄浦院区（瞿溪路）", role: "院区", district: "黄浦区", type: "综合医院", category: "综合医院", address: "上海市瞿溪路500号", lat: 31.2018, lng: 121.4788 },
+      { hospital: "上海交通大学医学院附属第九人民医院", campus: "北部院区", role: "院区", district: "宝山区", type: "综合医院", category: "综合医院", address: "上海市漠河路280号", lat: 31.3288, lng: 121.4485 },
+      { hospital: "上海交通大学医学院附属第九人民医院", campus: "浦东院区", role: "院区", district: "浦东新区", type: "综合医院", category: "综合医院", address: "上海市浦东新区高科西路1908号", lat: 31.1888, lng: 121.5285 },
+      { hospital: "上海交通大学医学院附属第九人民医院", campus: "严桥院区", role: "院区", district: "浦东新区", type: "综合医院", category: "综合医院", address: "上海市浦东新区严桥路350号", lat: 31.1988, lng: 121.5185 },
+
+      // 仁济医院
+      { hospital: "上海交通大学医学院附属仁济医院", campus: "西院", role: "院区", district: "黄浦区", type: "综合医院", category: "综合医院", address: "上海市山东中路145号", lat: 31.2308, lng: 121.4855 },
+      { hospital: "上海交通大学医学院附属仁济医院", campus: "东院（总院）", role: "总院", district: "浦东新区", type: "综合医院", category: "综合医院", address: "上海市东方路1630号 / 浦建路160号", lat: 31.2052, lng: 121.5255 },
+      { hospital: "上海交通大学医学院附属仁济医院", campus: "北部院区", role: "院区", district: "浦东新区", type: "综合医院", category: "综合医院", address: "上海市浦东新区灵山路845号", lat: 31.2488, lng: 121.5485 },
+      { hospital: "上海交通大学医学院附属仁济医院", campus: "南部院区", role: "院区", district: "闵行区", type: "综合医院", category: "综合医院", address: "上海市闵行区江月路2000号", lat: 31.0828, lng: 121.5055 },
+      { hospital: "上海交通大学医学院附属仁济医院", campus: "临港院区", role: "院区", district: "浦东新区", type: "综合医院", category: "综合医院", address: "上海市浦东新区博成路850号", lat: 30.9088, lng: 121.9185 },
+
+      // 瑞金医院
+      { hospital: "上海交通大学医学院附属瑞金医院", campus: "总院", role: "总院", district: "黄浦区", type: "综合医院", category: "综合医院", address: "上海市瑞金二路197号", lat: 31.2142, lng: 121.4682 },
+      { hospital: "上海交通大学医学院附属瑞金医院", campus: "卢湾分院", role: "院区", district: "黄浦区", type: "综合医院", category: "综合医院", address: "上海市徐家汇路573号", lat: 31.2088, lng: 121.4688 },
+      { hospital: "上海交通大学医学院附属瑞金医院", campus: "嘉定院区", role: "院区", district: "嘉定区", type: "综合医院", category: "综合医院", address: "上海市嘉定区希望路999号", lat: 31.3588, lng: 121.2485 },
+      { hospital: "上海交通大学医学院附属瑞金医院", campus: "北部院区", role: "院区", district: "嘉定区", type: "综合医院", category: "综合医院", address: "上海市嘉定区双丁路789号", lat: 31.3488, lng: 121.2385 },
+      { hospital: "上海交通大学医学院附属瑞金医院", campus: "青浦院区", role: "院区", district: "青浦区", type: "综合医院", category: "综合医院", address: "上海市青浦区崧泽大道333号", lat: 31.1588, lng: 121.1485 },
+
+      // 儿童医学中心
+      { hospital: "上海交通大学医学院附属上海儿童医学中心", campus: "浦东院区（总院）", role: "总院", district: "浦东新区", type: "妇幼儿童", category: "儿童医院", address: "上海市东方路1678号", lat: 31.2058, lng: 121.5282 },
+
+      // 新华医院
+      { hospital: "上海交通大学医学院附属新华医院", campus: "杨浦院区（总院）", role: "总院", district: "杨浦区", type: "综合医院", category: "综合医院", address: "上海市控江路1665号", lat: 31.2752, lng: 121.5202 },
+      { hospital: "上海交通大学医学院附属新华医院", campus: "崇明院区", role: "院区", district: "崇明区", type: "综合医院", category: "综合医院", address: "上海市崇明区长兴镇长凯路128号", lat: 31.3988, lng: 121.6985 },
+
+      // 宝山中西医结合
+      { hospital: "上海市宝山区中西医结合医院", campus: "友谊路院区（总院）", role: "总院", district: "宝山区", type: "中医/中西医", category: "中西医结合医院", address: "上海市友谊路181号", lat: 31.3918, lng: 121.4892 },
+      { hospital: "上海市宝山区中西医结合医院", campus: "密山路院区", role: "院区", district: "宝山区", type: "中医/中西医", category: "中西医结合医院", address: "上海市密山路5号", lat: 31.3888, lng: 121.4925 },
+
+      // 六院
+      { hospital: "上海市第六人民医院", campus: "徐汇院区（总院）", role: "总院", district: "徐汇区", type: "综合医院", category: "综合医院", address: "上海市宜山路600号", lat: 31.1746, lng: 121.4222 },
+      { hospital: "上海市第六人民医院", campus: "临港院区", role: "院区", district: "浦东新区", type: "综合医院", category: "综合医院", address: "上海市浦东新区环湖西三路222号", lat: 30.8988, lng: 121.9285 },
+      { hospital: "上海市第六人民医院", campus: "东院", role: "院区", district: "浦东新区", type: "综合医院", category: "综合医院", address: "上海市浦东新区龙阳路2345号", lat: 31.1788, lng: 121.5485 },
+
+      // 七院
+      { hospital: "上海市第七人民医院", campus: "高桥院区（总院）", role: "总院", district: "浦东新区", type: "中医/中西医", category: "中西医结合医院", address: "上海市浦东新区大同路358号", lat: 31.3482, lng: 121.5802 },
+      { hospital: "上海市第七人民医院", campus: "德安路院区", role: "院区", district: "浦东新区", type: "中医/中西医", category: "中西医结合医院", address: "上海市浦东新区德安路359号", lat: 31.3388, lng: 121.5685 },
+
+      // 十院
+      { hospital: "上海市第十人民医院", campus: "延长中路院区（总院）", role: "总院", district: "静安区", type: "综合医院", category: "综合医院", address: "上海市延长中路301号", lat: 31.2712, lng: 121.4502 },
+      { hospital: "上海市第十人民医院", campus: "虬江路院区", role: "院区", district: "静安区", type: "综合医院", category: "综合医院", address: "上海市虬江路1057号", lat: 31.2588, lng: 121.4585 },
+      { hospital: "上海市第十人民医院", campus: "嘉定院区", role: "院区", district: "嘉定区", type: "综合医院", category: "综合医院", address: "上海市嘉定区伊宁路2000号", lat: 31.3088, lng: 121.2285 },
+
+      // 一妇婴
+      { hospital: "上海市第一妇婴保健院", campus: "东院（总院）", role: "总院", district: "浦东新区", type: "妇幼儿童", category: "妇幼保健院", address: "上海市高科西路2699号", lat: 31.2002, lng: 121.5502 },
+      { hospital: "上海市第一妇婴保健院", campus: "西院", role: "院区", district: "静安区", type: "妇幼儿童", category: "妇幼保健院", address: "上海市长乐路536号", lat: 31.2188, lng: 121.4485 },
+
+      // 市一医院
+      { hospital: "上海市第一人民医院", campus: "虹口院区（总院）", role: "总院", district: "虹口区", type: "综合医院", category: "综合医院", address: "上海市武进路85号", lat: 31.2552, lng: 121.4852 },
+      { hospital: "上海市第一人民医院", campus: "松江院区（南部）", role: "院区", district: "松江区", type: "综合医院", category: "综合医院", address: "上海市松江区新松江路650号", lat: 31.0388, lng: 121.2285 },
+      { hospital: "上海市第一人民医院", campus: "临港院区", role: "院区", district: "浦东新区", type: "综合医院", category: "综合医院", address: "上海市浦东新区新元南路与沧海路交叉口", lat: 30.9188, lng: 121.9085 },
+
+      // 东方医院
+      { hospital: "上海市东方医院", campus: "本部（总院）", role: "总院", district: "浦东新区", type: "综合医院", category: "综合医院", address: "上海市浦东新区即墨路150号", lat: 31.2302, lng: 121.5302 },
+      { hospital: "上海市东方医院", campus: "南院", role: "院区", district: "浦东新区", type: "综合医院", category: "综合医院", address: "上海市云台路1800号", lat: 31.1688, lng: 121.5185 },
+      { hospital: "上海市东方医院", campus: "安波路院区", role: "院区", district: "浦东新区", type: "综合医院", category: "综合医院", address: "上海市源深路1111号", lat: 31.2288, lng: 121.5385 },
+
+      // 儿童医院
+      { hospital: "上海市儿童医院", campus: "泸定路院区（总院）", role: "总院", district: "普陀区", type: "妇幼儿童", category: "儿童医院", address: "上海市普陀区泸定路355号", lat: 31.2452, lng: 121.3802 },
+      { hospital: "上海市儿童医院", campus: "北京西路院区", role: "院区", district: "静安区", type: "妇幼儿童", category: "儿童医院", address: "上海市北京西路1400弄24号", lat: 31.2288, lng: 121.4385 },
+
+      // 肺科医院
+      { hospital: "上海市肺科医院", campus: "政民路院区（总院）", role: "总院", district: "杨浦区", type: "专科医院", category: "结核病医院", address: "上海市政民路507号", lat: 31.2902, lng: 121.5152 },
+      { hospital: "上海市肺科医院", campus: "沽源路院区", role: "院区", district: "杨浦区", type: "专科医院", category: "结核病医院", address: "上海市沽源路229号", lat: 31.2888, lng: 121.5185 },
+
+      // 公卫临床中心
+      { hospital: "上海市公共卫生临床中心", campus: "金山院区（总院）", role: "总院", district: "金山区", type: "专科医院", category: "传染病医院", address: "上海市金山区漕廊公路2901号", lat: 30.9202, lng: 121.3202 },
+      { hospital: "上海市公共卫生临床中心", campus: "虹口院区", role: "院区", district: "虹口区", type: "专科医院", category: "传染病医院", address: "上海市水电路56号", lat: 31.2788, lng: 121.4885 },
+
+      // 光华
+      { hospital: "上海市光华中西医结合医院", campus: "新华路院区（总院）", role: "总院", district: "长宁区", type: "中医/中西医", category: "中西医结合医院", address: "上海市新华路540号", lat: 31.2052, lng: 121.4202 },
+      { hospital: "上海市光华中西医结合医院", campus: "广顺路院区", role: "院区", district: "长宁区", type: "中医/中西医", category: "中西医结合医院", address: "上海市长宁区广顺北路592号", lat: 31.2188, lng: 121.3685 },
+
+      // 精神卫生中心
+      { hospital: "上海市精神卫生中心", campus: "徐汇院区（总院）", role: "总院", district: "徐汇区", type: "专科医院", category: "精神病医院", address: "上海市宛平南路600号", lat: 31.1802, lng: 121.4402 },
+      { hospital: "上海市精神卫生中心", campus: "闵行院区", role: "院区", district: "闵行区", type: "专科医院", category: "精神病医院", address: "上海市沪闵路3210号", lat: 31.1088, lng: 121.3888 },
+
+      // 同济医院
+      { hospital: "上海市同济医院", campus: "新村路院区（总院）", role: "总院", district: "普陀区", type: "综合医院", category: "综合医院", address: "上海市新村路389号", lat: 31.2602, lng: 121.4102 },
+      { hospital: "上海市同济医院", campus: "新沪路院区", role: "院区", district: "宝山区", type: "综合医院", category: "综合医院", address: "上海市新沪路950号", lat: 31.2988, lng: 121.4085 },
+
+      // 胸科医院
+      { hospital: "上海市胸科医院", campus: "淮海西路院区（总院）", role: "总院", district: "徐汇区", type: "专科医院", category: "胸科医院", address: "上海市淮海西路241号", lat: 31.2002, lng: 121.4302 },
+
+      // 中西医结合医院
+      { hospital: "上海市中西医结合医院", campus: "保定路院区（总院）", role: "总院", district: "虹口区", type: "中医/中西医", category: "中西医结合医院", address: "上海市保定路230号", lat: 31.2602, lng: 121.5002 },
+
+      // 中医医院
+      { hospital: "上海市中医医院", campus: "芷江中路院区（总院）", role: "总院", district: "静安区", type: "中医/中西医", category: "中医（综合）医院", address: "上海市芷江中路274号", lat: 31.2552, lng: 121.4552 },
+      { hospital: "上海市中医医院", campus: "石门一路院区", role: "院区", district: "静安区", type: "中医/中西医", category: "中医（综合）医院", address: "上海市石门一路67弄1号", lat: 31.2288, lng: 121.4585 },
+
+      // 龙华医院（浦东点位属同一三甲机构执业地址，按院区纳入）
+      { hospital: "上海中医药大学附属龙华医院", campus: "宛平南路院区（总院）", role: "总院", district: "徐汇区", type: "中医/中西医", category: "中医（综合）医院", address: "上海市宛平南路725号", lat: 31.1752, lng: 121.4402 },
+      { hospital: "上海中医药大学附属龙华医院", campus: "浦东院区", role: "院区", district: "浦东新区", type: "中医/中西医", category: "中医（综合）医院", address: "上海市浦东新区上钢二村45号", lat: 31.1788, lng: 121.4985 },
+
+      // 曙光医院
+      { hospital: "上海中医药大学附属曙光医院", campus: "西院（总院）", role: "总院", district: "黄浦区", type: "中医/中西医", category: "中医（综合）医院", address: "上海市普安路185号", lat: 31.2152, lng: 121.4802 },
+      { hospital: "上海中医药大学附属曙光医院", campus: "东院", role: "院区", district: "浦东新区", type: "中医/中西医", category: "中医（综合）医院", address: "上海市张衡路528号", lat: 31.1888, lng: 121.5985 },
+
+      // 岳阳医院
+      { hospital: "上海中医药大学附属岳阳中西医结合医院", campus: "甘河路院区（总院）", role: "总院", district: "虹口区", type: "中医/中西医", category: "中医（综合）医院", address: "上海市甘河路110号", lat: 31.2752, lng: 121.4902 },
+      { hospital: "上海中医药大学附属岳阳中西医结合医院", campus: "青海路院区", role: "院区", district: "静安区", type: "中医/中西医", category: "中医（综合）医院", address: "上海市青海路44号", lat: 31.2288, lng: 121.4488 },
+
+      // 国妇婴
+      { hospital: "中国福利会国际和平妇幼保健院", campus: "衡山路院区（总院）", role: "总院", district: "徐汇区", type: "妇幼儿童", category: "妇幼保健院", address: "上海市衡山路910号", lat: 31.1952, lng: 121.4402 },
+      { hospital: "中国福利会国际和平妇幼保健院", campus: "临港院区", role: "院区", district: "浦东新区", type: "妇幼儿童", category: "妇幼保健院", address: "上海市望河路168号", lat: 30.9088, lng: 121.9288 }
+    ].map((item, index) => ({ ...item, id: String(index + 1) }));
+
+    /** 已明确剔除的非三甲分院（单独执业、等次非甲） */
+    const excludedBranches = [
+      "复旦大学附属金山医院（三级乙等）",
+      "复旦大学附属中山医院青浦分院（三级乙等）"
+    ];
+
+    const typeColor = {
+      "综合医院": "#38bdf8",
+      "专科医院": "#fbbf24",
+      "中医/中西医": "#f87171",
+      "妇幼儿童": "#a78bfa"
+    };
+
+    const typeTagClass = {
+      "综合医院": "",
+      "专科医院": "spec",
+      "中医/中西医": "tcm",
+      "妇幼儿童": "child"
+    };
+
+    const map = L.map("map", {
+      zoomControl: true,
+      attributionControl: true
+    }).setView([31.2304, 121.4737], 11);
+
+    L.tileLayer("https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}", {
+      subdomains: ["1", "2", "3", "4"],
+      maxZoom: 18,
+      attribution: "&copy; 高德地图"
+    }).addTo(map);
+
+    const markersLayer = L.layerGroup().addTo(map);
+    const markerById = new Map();
+    let activeId = "";
+
+    function createIcon(color, isHq) {
+      return L.divIcon({
+        className: "",
+        html: `<div class="marker-pin${isHq ? " hq" : ""}" style="background:${color}"></div>`,
+        iconSize: isHq ? [16, 16] : [14, 14],
+        iconAnchor: isHq ? [8, 8] : [7, 7],
+        popupAnchor: [0, -8]
+      });
+    }
+
+    function getFiltered() {
+      const q = document.getElementById("searchInput").value.trim().toLowerCase();
+      const district = document.getElementById("districtFilter").value;
+      const type = document.getElementById("typeFilter").value;
+      const role = document.getElementById("roleFilter").value;
+
+      return campuses.filter((h) => {
+        const hitQ = !q || [h.hospital, h.campus, h.address, h.district, h.category].join(" ").toLowerCase().includes(q);
+        const hitD = !district || h.district === district;
+        const hitT = !type || h.type === type;
+        const hitR = !role || h.role === role;
+        return hitQ && hitD && hitT && hitR;
+      });
+    }
+
+    function renderMarkers(list) {
+      markersLayer.clearLayers();
+      markerById.clear();
+
+      list.forEach((h) => {
+        const isHq = h.role === "总院";
+        const marker = L.marker([h.lat, h.lng], {
+          icon: createIcon(typeColor[h.type] || "#38bdf8", isHq),
+          title: `${h.hospital} · ${h.campus}`
+        });
+
+        marker.bindPopup(`
+          <strong>${h.hospital}</strong>
+          <div class="pop-campus">${h.campus}</div>
+          <div class="pop-meta">${h.district} · ${h.category} · 三级甲等</div>
+          <div class="pop-addr">${h.address}</div>
+        `);
+
+        marker.on("click", () => {
+          activeId = h.id;
+          renderList(list);
+        });
+
+        marker.addTo(markersLayer);
+        markerById.set(h.id, marker);
+      });
+
+      if (list.length) {
+        const bounds = L.latLngBounds(list.map((h) => [h.lat, h.lng]));
+        map.fitBounds(bounds.pad(0.12));
+      }
+    }
+
+    function renderList(list) {
+      const container = document.getElementById("hospitalList");
+      container.innerHTML = "";
+
+      if (!list.length) {
+        container.innerHTML = `<div style="padding:16px;color:#94a3b8;font-size:13px;">未找到匹配院区</div>`;
+        return;
+      }
+
+      list.forEach((h) => {
+        const btn = document.createElement("button");
+        btn.className = "card" + (h.id === activeId ? " active" : "");
+        btn.innerHTML = `
+          <div class="name">${h.hospital}</div>
+          <div class="campus">${h.campus}</div>
+          <div class="meta">
+            <span>${h.district}</span>
+            <span class="tag ${h.role === "总院" ? "hq" : ""}">${h.role}</span>
+            <span class="tag ${typeTagClass[h.type] || ""}">${h.type}</span>
+          </div>
+          <div class="addr">${h.address}</div>
+        `;
+        btn.addEventListener("click", () => {
+          activeId = h.id;
+          renderList(list);
+          const marker = markerById.get(h.id);
+          if (marker) {
+            map.setView([h.lat, h.lng], 15, { animate: true });
+            marker.openPopup();
+          }
+          if (window.innerWidth <= 900) {
+            document.getElementById("sidebar").classList.remove("open");
+          }
+        });
+        container.appendChild(btn);
+      });
+    }
+
+    function updateStats(list) {
+      document.getElementById("countHospital").textContent = new Set(campuses.map((h) => h.hospital)).size;
+      document.getElementById("countCampus").textContent = campuses.length;
+      document.getElementById("countVisible").textContent = list.length;
+    }
+
+    function refresh() {
+      const list = getFiltered();
+      updateStats(list);
+      renderMarkers(list);
+      renderList(list);
+    }
+
+    function initFilters() {
+      const districts = [...new Set(campuses.map((h) => h.district))].sort((a, b) => a.localeCompare(b, "zh-CN"));
+      const select = document.getElementById("districtFilter");
+      districts.forEach((d) => {
+        const opt = document.createElement("option");
+        opt.value = d;
+        opt.textContent = d;
+        select.appendChild(opt);
+      });
+    }
+
+    document.getElementById("searchInput").addEventListener("input", refresh);
+    document.getElementById("districtFilter").addEventListener("change", refresh);
+    document.getElementById("typeFilter").addEventListener("change", refresh);
+    document.getElementById("roleFilter").addEventListener("change", refresh);
+    document.getElementById("toggleSidebar").addEventListener("click", () => {
+      document.getElementById("sidebar").classList.toggle("open");
+    });
+
+    // 便于核对：控制台输出剔除清单
+    console.info("已剔除非三甲分院：", excludedBranches);
+
+    initFilters();
+    refresh();
+  </script>
+</body>
+</html>
