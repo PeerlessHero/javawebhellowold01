@@ -6,10 +6,12 @@
 #   sh /data/ksf/shell_sql/doris/sh/query_barcode_upc_crlf.sh \
 #      insert_dwd_taobao_branditeminfodto_allincr_merge_pt_1d_incr.sql \
 #      20261215
+#   # 第二参数也可带时分秒：20261215120000 → 截前 8 位 → data_date=2026-12-15
 #
 # 参数：
 #   $1  SQL 文件名（相对 SQL_DIR）或绝对路径；文件内为查询，返回两列：条形码、upc商品名称
-#   $2  分区日 ds_pt，例如 20261215；会替换 SQL 中的 ${ds_pt} / ${ds} / {{ds_pt}}
+#   $2  日期参数；截取前 8 位 YYYYMMDD，再转成 10 位 YYYY-MM-DD 作为 ${data_date}
+#       同时仍替换 ${ds_pt}/${ds} 为 8 位 YYYYMMDD
 set -euo pipefail
 
 ########################################
@@ -32,13 +34,14 @@ OUT_FILE="${OUT_FILE:-}"
 # 参数校验
 ########################################
 if [[ $# -lt 2 ]]; then
-  echo "用法: $0 <sql文件> <ds_pt>" >&2
+  echo "用法: $0 <sql文件> <日期参数>" >&2
   echo "示例: $0 insert_dwd_taobao_branditeminfodto_allincr_merge_pt_1d_incr.sql 20261215" >&2
+  echo "      $0 xxx.sql 20261215120000   # 截前8位后转 ${data_date}=2026-12-15" >&2
   exit 1
 fi
 
 SQL_ARG="$1"
-DS_PT="$2"
+DATE_RAW="$2"
 
 if [[ "$SQL_ARG" = /* ]]; then
   SQL_FILE="$SQL_ARG"
@@ -51,10 +54,13 @@ if [[ ! -f "$SQL_FILE" ]]; then
   exit 1
 fi
 
+# 第二参数：截取前 8 位 → ds_pt；再转 10 位 YYYY-MM-DD → data_date
+DS_PT="${DATE_RAW:0:8}"
 if ! [[ "$DS_PT" =~ ^[0-9]{8}$ ]]; then
-  echo "ds_pt 应为 8 位日期，例如 20261215，当前: ${DS_PT}" >&2
+  echo "第二参数前 8 位应为 YYYYMMDD，例如 20261215，当前: ${DATE_RAW}" >&2
   exit 1
 fi
+DATA_DATE="${DS_PT:0:4}-${DS_PT:4:2}-${DS_PT:6:2}"
 
 if ! command -v mysql >/dev/null 2>&1; then
   echo "未找到 mysql 客户端（Doris 走 MySQL 协议）。请先安装 mysql 客户端。" >&2
@@ -65,7 +71,12 @@ fi
 # 加载 SQL，替换分区变量，多行空白压成便于执行的语句
 ########################################
 SQL_RAW="$(cat "$SQL_FILE")"
-SQL_READY="${SQL_RAW//\$\{ds_pt\}/${DS_PT}}"
+SQL_READY="${SQL_RAW}"
+# 10 位日期：${data_date} / {{data_date}}
+SQL_READY="${SQL_READY//\$\{data_date\}/${DATA_DATE}}"
+SQL_READY="${SQL_READY//\{\{data_date\}\}/${DATA_DATE}}"
+# 8 位日期：${ds_pt} / ${ds}
+SQL_READY="${SQL_READY//\$\{ds_pt\}/${DS_PT}}"
 SQL_READY="${SQL_READY//\$\{ds\}/${DS_PT}}"
 SQL_READY="${SQL_READY//\{\{ds_pt\}\}/${DS_PT}}"
 SQL_READY="${SQL_READY//\{\{ds\}\}/${DS_PT}}"
