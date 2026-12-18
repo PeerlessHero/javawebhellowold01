@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # 读取 SQL 文件，按分区日查询 Doris，拼推送正文：
-#   第1行：ds=YYYYMMDD
-#   第2行：条形码、upc商品名称   （固定表头）
-#   之后每行：条形码、upc商品名称（字段用顿号、分隔）
+#   无数据：整段字符串为「当日无新增UPC」
+#   有数据：
+#     第1行：ds=YYYYMMDD
+#     第2行：条形码、upc商品名称   （固定表头）
+#     之后每行：条形码、upc商品名称（字段用顿号、分隔）
+#     若总条数超过 MAX_DISPLAY_ROWS：只展示前 N 条，最后单独一行提示
 # 多行揉成一个连续字符串，每行逻辑记录以 \r\n（回车换行）结尾。
 #
 # 用法：
@@ -25,6 +28,9 @@ DORIS_PORT="${DORIS_PORT:-9030}"
 DORIS_USER="${DORIS_USER:-root}"
 DORIS_PASS="${DORIS_PASS:-请填写密码}"
 DORIS_DB="${DORIS_DB:-请填写库名}"
+
+# 明细最大展示条数（可改；也可用环境变量 MAX_DISPLAY_ROWS 覆盖）
+MAX_DISPLAY_ROWS="${MAX_DISPLAY_ROWS:-50}"
 
 # SQL 目录：默认取本脚本同级上一级的 sql/，服务器可改成 /data/ksf/shell_sql/doris/sql
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -126,23 +132,42 @@ fi
 rm -f "${TMP_TSV}.err"
 
 ########################################
-# 推送正文：
-#   ds=20261215\r\n
-#   条形码、upc商品名称\r\n
-#   6921xxx、康师傅冰红茶\r\n
-# 揉成一段字符串，每行结尾强制 CRLF
+# 推送正文（揉成一段字符串，每行结尾强制 CRLF）
+# 无数据：当日无新增UPC
+# 有数据：ds + 固定表头 + 明细（最多 MAX_DISPLAY_ROWS 条）
+# 超过上限时末尾单独一行提示总条数
 ########################################
-OUT_BUF="ds=${DS_PT}"$'\r\n'
-OUT_BUF+="条形码、upc商品名称"$'\r\n'
+if ! [[ "$MAX_DISPLAY_ROWS" =~ ^[1-9][0-9]*$ ]]; then
+  echo "MAX_DISPLAY_ROWS 必须为正整数，当前: ${MAX_DISPLAY_ROWS}" >&2
+  exit 1
+fi
+
+TOTAL_CNT=0
+SHOWN_CNT=0
+DETAIL_BUF=""
 while IFS=$'\t' read -r barcode upc_name || [[ -n "${barcode:-}" ]]; do
   barcode="${barcode%$'\r'}"
   upc_name="${upc_name%$'\r'}"
   if [[ -z "${barcode}${upc_name}" ]]; then
     continue
   fi
-  # 字段内若含顿号，仍原样输出；行内用顿号分隔两列
-  OUT_BUF+="${barcode}、${upc_name}"$'\r\n'
+  TOTAL_CNT=$((TOTAL_CNT + 1))
+  if [[ "$SHOWN_CNT" -lt "$MAX_DISPLAY_ROWS" ]]; then
+    DETAIL_BUF+="${barcode}、${upc_name}"$'\r\n'
+    SHOWN_CNT=$((SHOWN_CNT + 1))
+  fi
 done <"$TMP_TSV"
+
+if [[ "$TOTAL_CNT" -eq 0 ]]; then
+  OUT_BUF="当日无新增UPC"
+else
+  OUT_BUF="ds=${DS_PT}"$'\r\n'
+  OUT_BUF+="条形码、upc商品名称"$'\r\n'
+  OUT_BUF+="${DETAIL_BUF}"
+  if [[ "$TOTAL_CNT" -gt "$MAX_DISPLAY_ROWS" ]]; then
+    OUT_BUF+="当日新增UPC超过最大展示条数${MAX_DISPLAY_ROWS}条，总新增条数为：${TOTAL_CNT}，只展示前${MAX_DISPLAY_ROWS}条"$'\r\n'
+  fi
+fi
 
 if [[ -n "$OUT_FILE" ]]; then
   # 二进制写出，保留 CRLF
@@ -150,8 +175,9 @@ if [[ -n "$OUT_FILE" ]]; then
   echo "已写入: ${OUT_FILE}（字节数=$(wc -c <"$OUT_FILE")）" >&2
 fi
 
-# 最后打印拼接好的推送字符串（每行以 \r\n 结尾）
+# 最后打印拼接好的推送字符串
 echo "===== 拼接字符串开始 =====" >&2
 printf '%s' "$OUT_BUF"
+echo >&2
 echo "===== 拼接字符串结束 =====" >&2
-echo "拼接完成，字节数=${#OUT_BUF}" >&2
+echo "总记录数=${TOTAL_CNT}，展示条数=${SHOWN_CNT}，上限=${MAX_DISPLAY_ROWS}，字节数=${#OUT_BUF}" >&2
