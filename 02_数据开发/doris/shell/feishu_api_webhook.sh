@@ -7,8 +7,9 @@
 # 环境变量（可选）：
 #   MAX_RETRY        最多请求次数，默认 3
 #   SLEEP_SECONDS    两次请求之间的等待秒数，默认 10
-#   LOG_FILE         失败/过程日志
-#   LOG_SUCCESS_FILE 成功日志
+#   LOG_DIR          日志目录，默认 /tmp/feishu_api_webhook（不存在则自动创建）
+#   LOG_FILE         失败/过程日志，默认 $LOG_DIR/feishu_api_webhook.log
+#   LOG_SUCCESS_FILE 成功日志，默认 $LOG_DIR/feishu_api_webhook_success.log
 #
 # 退出码：
 #   0  飞书返回 code=0
@@ -24,11 +25,10 @@ MAX_RETRY="${MAX_RETRY:-3}"
 SLEEP_SECONDS="${SLEEP_SECONDS:-10}"
 script_pid=$$
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-LOG_DIR="${LOG_DIR:-${SCRIPT_DIR}/../log}"
+LOG_DIR="${LOG_DIR:-/tmp/feishu_api_webhook}"
 LOG_FILE="${LOG_FILE:-${LOG_DIR}/feishu_api_webhook.log}"
 LOG_SUCCESS_FILE="${LOG_SUCCESS_FILE:-${LOG_DIR}/feishu_api_webhook_success.log}"
-mkdir -p "$(dirname "$LOG_FILE")" "$(dirname "$LOG_SUCCESS_FILE")"
+mkdir -p "$LOG_DIR" "$(dirname "$LOG_FILE")" "$(dirname "$LOG_SUCCESS_FILE")"
 
 if [[ $# -lt 3 || -z "$cv_feishu_url" || -z "$cv_feishu_qun_name" || -z "$cv_message_str" ]]; then
   echo "用法: $0 <飞书机器人Webhook> <群名> <消息正文>" >&2
